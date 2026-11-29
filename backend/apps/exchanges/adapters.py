@@ -57,6 +57,30 @@ class PermissionReport:
 
 
 @dataclass(frozen=True)
+class SpotProviderContract:
+    """Code-level capabilities, never evidence of a provider's live acceptance."""
+
+    code: str
+    client_order_id_on_submit: bool
+    client_order_id_in_reconcile: bool
+    sandbox_available: bool
+    withdrawal_permission_observable: bool
+
+    @property
+    def recoverable_after_unknown_submit(self):
+        return self.client_order_id_on_submit and self.client_order_id_in_reconcile
+
+
+SPOT_PROVIDER_CONTRACTS = {
+    "bitunix": SpotProviderContract("bitunix", False, False, False, False),
+    "lbank": SpotProviderContract("lbank", True, False, False, True),
+    "nobitex": SpotProviderContract("nobitex", True, False, True, False),
+    "weex": SpotProviderContract("weex", True, True, False, True),
+    "ourbit": SpotProviderContract("ourbit", True, False, False, True),
+}
+
+
+@dataclass(frozen=True)
 class Balance:
     asset: str
     free: Decimal
@@ -184,6 +208,9 @@ class ExchangeAdapter(ABC):
     @abstractmethod
     def fetch_order(self, order_id: str) -> Order:
         raise NotImplementedError
+
+    def fetch_order_by_client_id(self, client_order_id: str) -> Order:
+        raise UnsupportedOperationError("پرس‌وجوی سفارش با شناسهٔ مشتری تأیید نشده است.")
 
     @abstractmethod
     def fetch_open_orders(self) -> list[Order]:

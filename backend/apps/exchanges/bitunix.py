@@ -187,11 +187,11 @@ class BitunixAdapter(SpotAdapterBase):
 
     def fetch_open_orders(self):
         payload = self._request("POST", "/api/spot/v1/order/pending/list", {}, signed=True)
-        rows = payload.get("data", payload if isinstance(payload, list) else [])
+        rows = payload if isinstance(payload, list) else payload.get("data", [])
         return [self._bitunix_order(item) for item in rows]
 
     def fetch_trade_history(self):
         payload = self._request(
             "POST", "/api/spot/v1/order/history/page", {"page": 1, "pageSize": 100}, signed=True
         )
-        return payload.get("data", payload if isinstance(payload, list) else [])
+        return payload if isinstance(payload, list) else payload.get("data", [])

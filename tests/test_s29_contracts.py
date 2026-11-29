@@ -1,0 +1,177 @@
+"""Five Spot contracts exercised against synthetic provider-shaped responses only."""
+
+from decimal import Decimal
+from urllib.parse import urlsplit
+
+import pytest
+from apps.exchanges.adapters import get_adapter
+
+
+class FixtureTransport:
+    def __init__(self, responses):
+        self.responses = responses
+        self.calls = []
+
+    def request(self, method, url, headers=None, body=None, timeout=10):
+        path = urlsplit(url).path
+        self.calls.append((method, path))
+        return self.responses[(method, path)]
+
+
+ORDER = {
+    "symbol": "BTCUSDT",
+    "orderId": "s29-1",
+    "clientOrderId": "s29-client",
+    "side": "BUY",
+    "type": "LIMIT",
+    "origQty": "0.01",
+    "executedQty": "0",
+    "price": "65000",
+    "status": "NEW",
+}
+
+
+def fixture_for(code):
+    if code in {"weex", "ourbit"}:
+        responses = {
+            ("GET", "/api/v3/account"): {
+                "canTrade": True,
+                "canWithdraw": False,
+                "permissions": ["SPOT_TRADING"],
+                "balances": [{"asset": "USDT", "free": "1000", "locked": "0"}],
+            },
+            ("GET", "/api/v3/exchangeInfo"): {
+                "symbols": [
+                    {
+                        "symbol": "BTCUSDT",
+                        "baseAsset": "BTC",
+                        "quoteAsset": "USDT",
+                        "filters": [{"filterType": "LOT_SIZE", "stepSize": "0.000001"}],
+                    }
+                ]
+            },
+            ("POST", "/api/v3/order"): {
+                "symbol": "BTCUSDT",
+                "orderId": "s29-1",
+                "clientOrderId": "s29-client",
+            },
+            ("DELETE", "/api/v3/order"): {**ORDER, "status": "CANCELED"},
+            ("GET", "/api/v3/order"): ORDER,
+            ("GET", "/api/v3/openOrders"): [ORDER],
+        }
+        credentials = {"api_key": "fixture-key", "api_secret": "fixture-secret"}
+        if code == "weex":
+            credentials["passphrase"] = "fixture-passphrase"
+        return responses, credentials
+    if code == "bitunix":
+        data = {
+            "orderId": "s29-1",
+            "symbol": "BTCUSDT",
+            "side": "2",
+            "volume": "0.01",
+            "price": "65000",
+            "status": "1",
+        }
+        return {
+            ("GET", "/api/spot/v1/user/account"): {
+                "code": 0,
+                "data": [{"asset": "USDT", "free": "1000", "locked": "0"}],
+            },
+            ("GET", "/api/spot/v1/common/coin_pair/list"): {
+                "code": 0,
+                "data": [
+                    {
+                        "symbol": "BTCUSDT",
+                        "base": "BTC",
+                        "quote": "USDT",
+                        "basePrecision": 6,
+                        "quotePrecision": 2,
+                    }
+                ],
+            },
+            ("POST", "/api/spot/v1/order/place_order"): {"code": 0, "data": data},
+            ("POST", "/api/spot/v1/order/cancel"): {"code": 0, "data": {}},
+            ("GET", "/api/spot/v1/order/detail"): {"code": 0, "data": data},
+            ("POST", "/api/spot/v1/order/pending/list"): {"code": 0, "data": [data]},
+        }, {
+            "api_key": "fixture-key",
+            "api_secret": "fixture-secret",
+            "no_withdrawal_confirmed": "true",
+        }
+    if code == "lbank":
+        data = {
+            "order_id": "s29-1",
+            "custom_id": "s29-client",
+            "symbol": "btc_usdt",
+            "type": "buy",
+            "amount": "0.01",
+            "price": "65000",
+            "status": "0",
+        }
+        return {
+            ("POST", "/v2/supplement/api_Restrictions.do"): {
+                "result": True,
+                "data": {
+                    "enableReading": True,
+                    "enableSpotTrading": True,
+                    "enableWithdrawals": False,
+                },
+            },
+            ("POST", "/v2/supplement/user_info_account.do"): {
+                "result": True,
+                "data": {"balances": [{"asset": "USDT", "free": "1000", "locked": "0"}]},
+            },
+            ("GET", "/v2/accuracy.do"): [
+                {"symbol": "btc_usdt", "quantityAccuracy": 6, "priceAccuracy": 2}
+            ],
+            ("POST", "/v2/supplement/create_order.do"): {"result": True, "data": data},
+            ("POST", "/v2/cancel_order.do"): {"result": True, "data": data},
+            ("POST", "/v2/orders_info.do"): {"result": True, "data": {"orders": [data]}},
+            ("POST", "/v2/orders_info_no_deal.do"): {"result": True, "data": {"orders": [data]}},
+        }, {"api_key": "fixture-key", "api_secret": "fixture-secret"}
+    wallet = {"currency": "usdt", "balance": "1000", "blockedBalance": "0"}
+    data = {
+        "id": "s29-1",
+        "clientOrderId": "s29-client",
+        "srcCurrency": "btc",
+        "dstCurrency": "usdt",
+        "type": "buy",
+        "execution": "limit",
+        "amount": "0.01",
+        "price": "65000",
+        "matchedAmount": "0",
+        "status": "Active",
+    }
+    return {
+        ("GET", "/users/wallets/list"): {"status": "ok", "wallets": [wallet]},
+        ("GET", "/v3/orderbook/all"): {"status": "ok", "BTCUSDT": {}},
+        ("POST", "/market/orders/add"): {"status": "ok", "order": data},
+        ("POST", "/market/orders/update-status"): {"status": "ok", "order": data},
+        ("POST", "/market/orders/status"): {"status": "ok", "order": data},
+        ("GET", "/market/orders/list"): {"status": "ok", "orders": [data]},
+    }, {"api_key": "fixture-token", "no_withdrawal_confirmed": "true"}
+
+
+@pytest.mark.parametrize("code", ["bitunix", "lbank", "nobitex", "weex", "ourbit"])
+def test_provider_read_submit_cancel_and_reconcile_contract_fixture(code):
+    responses, credentials = fixture_for(code)
+    transport = FixtureTransport(responses)
+    adapter = get_adapter(code, credentials=credentials)
+    adapter.transport = transport
+    assert adapter.validate_credentials().safe_for_trading
+    assert adapter.fetch_markets()[0].symbol == "BTC/USDT"
+    assert adapter.fetch_balance()[0].total == Decimal("1000")
+    intent = {
+        "client_order_id": "s29-client",
+        "symbol": "BTC/USDT",
+        "side": "buy",
+        "order_type": "limit",
+        "amount": Decimal("0.01"),
+        "price": Decimal("65000"),
+    }
+    receipt = adapter.place_order(**intent)
+    assert receipt.order_id == "s29-1"
+    assert adapter.cancel_order(receipt.order_id).order_id == receipt.order_id
+    assert adapter.fetch_order(receipt.order_id).order_id == receipt.order_id
+    assert adapter.fetch_open_orders()[0].order_id == receipt.order_id
+    assert len(transport.calls) >= 7

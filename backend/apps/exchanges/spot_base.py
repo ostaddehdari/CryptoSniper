@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 from django.utils import timezone
 
 from .adapters import (
+    SPOT_PROVIDER_CONTRACTS,
     AuthenticationError,
     Balance,
     ExchangeAdapter,
@@ -110,6 +111,10 @@ class SpotAdapterBase(ExchangeAdapter):
     """Common Spot-only normalization; subclasses implement provider calls."""
 
     base_url = ""
+
+    @property
+    def spot_contract(self):
+        return SPOT_PROVIDER_CONTRACTS[self.code]
 
     def __init__(self, credentials=None, environment="live", transport=None, clock=None):
         super().__init__(credentials, environment)

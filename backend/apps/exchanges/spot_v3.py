@@ -127,6 +127,14 @@ class WeexAdapter(V3SpotMixin, SpotAdapterBase):
     code = "weex"
     base_url = "https://api-spot.weex.com"
 
+    def fetch_order_by_client_id(self, client_order_id):
+        payload = self._ensure(
+            self._request(
+                "GET", "/api/v3/order", {"origClientOrderId": str(client_order_id)}, signed=True
+            )
+        )
+        return self._order(payload)
+
     def _request(self, method, path, params=None, signed=False):
         params = dict(params or {})
         headers = {"Accept": "application/json", "User-Agent": "CryptoSniper/0.21"}

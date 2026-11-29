@@ -103,7 +103,7 @@ def _paper_account_and_market(channel, pair):
 
 
 def _try_full_auto_paper(channel, signal, parsed):
-    if channel.automation != TelegramChannel.Automation.FULL_AUTO:
+    if not channel.enabled or channel.automation != TelegramChannel.Automation.FULL_AUTO:
         return None
     if (
         parsed.get("futures_mentioned")
@@ -113,58 +113,76 @@ def _try_full_auto_paper(channel, signal, parsed):
     account, market = _paper_account_and_market(channel, parsed.get("pair"))
     if not account or not market or parsed.get("side") != "long":
         return None
-    targets = [{"price": Decimal(value)} for value in parsed.get("execution_targets", [])[:3]]
     try:
-        structured = {
-            "account_id": account.pk,
-            "market_id": market.pk,
+        targets = [{"price": Decimal(value)} for value in parsed.get("execution_targets", [])[:3]]
+        return _create_full_auto_paper_trade(channel, signal, parsed, account, market, targets)
+    except (ValidationError, ValueError, ArithmeticError, KeyError, IndexError):
+        return None
+
+
+@transaction.atomic
+def _create_full_auto_paper_trade(channel, signal, parsed, account, market, targets):
+    # Roll back the signal approval and draft if any part of automation fails.
+    # Recheck the account under a lock at the point of execution.
+    account = UserExchangeAccount.objects.select_for_update().get(
+        pk=account.pk, owner=channel.owner
+    )
+    if (
+        account.environment != UserExchangeAccount.Environment.PAPER
+        or account.exchange.adapter_code != "simulator"
+        or account.status != UserExchangeAccount.Status.CONNECTED
+        or not account.trading_enabled
+    ):
+        return None
+    structured = {
+        "account_id": account.pk,
+        "market_id": market.pk,
+        "side": "long",
+        "entry_price": Decimal(parsed["entry"]),
+        "stop_loss": Decimal(parsed["stop_loss"]),
+        "targets": targets,
+    }
+    signal = update_parsed(
+        channel.owner,
+        signal.pk,
+        expected_revision=signal.revision,
+        data=structured,
+        reason="تأیید خودکار محدود به Simulator Paper طبق سیاست کانال",
+    )
+    signal = transition(
+        channel.owner,
+        signal.pk,
+        expected_revision=signal.revision,
+        action="approve",
+        reason="سیاست Full-Auto فقط Paper",
+    )
+    prices = [row["price"] for row in targets]
+    plan, _ = create_draft(
+        channel.owner,
+        {
+            "client_token": uuid.uuid4(),
+            "account": account,
+            "market": market,
+            "origin_signal": signal,
             "side": "long",
             "entry_price": Decimal(parsed["entry"]),
             "stop_loss": Decimal(parsed["stop_loss"]),
-            "targets": targets,
-        }
-        signal = update_parsed(
-            channel.owner,
-            signal.pk,
-            expected_revision=signal.revision,
-            data=structured,
-            reason="تأیید خودکار محدود به Simulator Paper طبق سیاست کانال",
-        )
-        signal = transition(
-            channel.owner,
-            signal.pk,
-            expected_revision=signal.revision,
-            action="approve",
-            reason="سیاست Full-Auto فقط Paper",
-        )
-        prices = [row["price"] for row in targets]
-        plan, _ = create_draft(
-            channel.owner,
-            {
-                "client_token": uuid.uuid4(),
-                "account": account,
-                "market": market,
-                "origin_signal": signal,
-                "side": "long",
-                "entry_price": Decimal(parsed["entry"]),
-                "stop_loss": Decimal(parsed["stop_loss"]),
-                "tp1": prices[0],
-                "tp2": prices[1] if len(prices) > 1 else None,
-                "tp3": prices[2] if len(prices) > 2 else None,
-                "capital": channel.paper_capital,
-                "leverage": Decimal("1"),
-                "trailing_sl": True,
-                "percentage_trailing": True,
-                "trailing_distance": Decimal("1"),
-            },
-        )
-        plan = approve_plan(channel.owner, plan.pk, plan.revision)
-        trade, created = queue_paper_trade(channel.owner, plan.pk, request_key=uuid.uuid4())
-        if created:
-            process_paper.apply_async(args=[trade.orders.get().outbox.pk], queue="orders")
-        return trade
-    except (ValidationError, ValueError, ArithmeticError, KeyError, IndexError):
-        return None
+            "tp1": prices[0],
+            "tp2": prices[1] if len(prices) > 1 else None,
+            "tp3": prices[2] if len(prices) > 2 else None,
+            "capital": channel.paper_capital,
+            "leverage": Decimal("1"),
+            "trailing_sl": True,
+            "percentage_trailing": True,
+            "trailing_distance": Decimal("1"),
+        },
+    )
+    plan = approve_plan(channel.owner, plan.pk, plan.revision)
+    trade, created = queue_paper_trade(channel.owner, plan.pk, request_key=uuid.uuid4())
+    if created:
+        outbox_id = trade.orders.get().outbox.pk
+        transaction.on_commit(lambda: process_paper.apply_async(args=[outbox_id], queue="orders"))
+    return trade
 
 
 def ingest_telegram_message(
@@ -189,6 +207,22 @@ def ingest_telegram_message(
     kind = _message_kind(text, matched_template, preliminary)
     external_id = f"{channel.peer_id}:{message_id}"
     checksum = hashlib.sha256(text.encode()).hexdigest()
+    previous = TelegramMessage.objects.filter(channel=channel, message_id=message_id).first()
+    if previous and previous.text_checksum == checksum:
+        if advance_live_cursor and message_id > channel.live_message_id:
+            TelegramChannel.objects.filter(pk=channel.pk).update(
+                last_message_id=message_id, live_message_id=message_id
+            )
+        return {
+            "signal_id": Signal.objects.filter(raw_signal_id=previous.raw_signal_id)
+            .values_list("pk", flat=True)
+            .first()
+            if previous.raw_signal_id
+            else None,
+            "created": False,
+            "revised": False,
+            "kind": previous.message_kind,
+        }
     if kind == TelegramChannelTemplate.MessageKind.NOISE:
         event, created = TelegramMessage.objects.get_or_create(
             channel=channel,
@@ -248,7 +282,7 @@ def ingest_telegram_message(
                 parsed,
                 "پیام Telegram تحلیل شد؛ تا عبور سیاست کانال نیازمند بازبینی است.",
             )
-            if allow_automation:
+            if allow_automation and ingestion_kind == "live":
                 _try_full_auto_paper(channel, signal, parsed)
     return {"signal_id": signal.pk, "created": created, "revised": revised, "kind": kind}
 

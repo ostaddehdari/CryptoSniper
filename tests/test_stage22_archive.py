@@ -18,6 +18,7 @@ def test_archive_ingestion_contract_disables_automation_and_live_cursor():
             "apps.signals.telegram_ingestion.TelegramMessage.objects.get_or_create",
             return_value=(event, True),
         ),
+        patch("apps.signals.telegram_ingestion.TelegramMessage.objects.filter") as prior,
         patch("apps.signals.telegram_ingestion._suggestion", return_value={"pair": "BTC/USDT"}),
         patch("apps.signals.telegram_ingestion._store_suggestion", return_value=signal),
         patch("apps.signals.telegram_ingestion._try_full_auto_paper") as auto,
@@ -27,6 +28,7 @@ def test_archive_ingestion_contract_disables_automation_and_live_cursor():
         )
         channel.owner = object()
         channel.source = object()
+        prior.return_value.first.return_value = None
         result = ingest_telegram_message(
             7,
             10,

@@ -75,12 +75,19 @@ async def _fetch_batch(job):
 
 @shared_task(name="signals.telegram_backfill_batch")
 def process_backfill_batch(job_id):
-    job = TelegramBackfillJob.objects.select_related("channel__account").get(pk=job_id)
-    if job.status not in {TelegramBackfillJob.Status.PENDING, TelegramBackfillJob.Status.RUNNING}:
-        return {"status": job.status}
-    job.status = TelegramBackfillJob.Status.RUNNING
-    job.started_at = job.started_at or timezone.now()
-    job.save(update_fields=("status", "started_at", "updated_at"))
+    with transaction.atomic():
+        job = (
+            TelegramBackfillJob.objects.select_for_update()
+            .select_related("channel__account")
+            .get(pk=job_id)
+        )
+        if job.status != TelegramBackfillJob.Status.PENDING:
+            return {"status": job.status}
+        if job.retry_at and timezone.now() < job.retry_at:
+            return {"status": job.status, "retry_at": job.retry_at.isoformat()}
+        job.status = TelegramBackfillJob.Status.RUNNING
+        job.started_at = job.started_at or timezone.now()
+        job.save(update_fields=("status", "started_at", "updated_at"))
     try:
         upper, rows = asyncio.run(_fetch_batch(job))
     except FloodWaitError as error:
@@ -95,6 +102,9 @@ def process_backfill_batch(job_id):
         job.last_error = "telegram_archive_unavailable"
         job.save(update_fields=("status", "last_error", "updated_at"))
         return {"status": job.status}
+
+    if not job.upper_message_id:
+        TelegramBackfillJob.objects.filter(pk=job.pk).update(upper_message_id=upper)
 
     imported = skipped = 0
     cursor = job.cursor_message_id
@@ -119,11 +129,11 @@ def process_backfill_batch(job_id):
         if locked.status == TelegramBackfillJob.Status.PAUSED:
             return {"status": locked.status}
         locked.upper_message_id = upper
-        locked.cursor_message_id = cursor
+        locked.cursor_message_id = max(locked.cursor_message_id, cursor)
         locked.scanned_messages += len(rows)
         locked.imported_messages += imported
         locked.skipped_messages += skipped
-        complete = not rows or cursor >= upper
+        complete = not rows or locked.cursor_message_id >= upper
         if complete:
             locked.status = TelegramBackfillJob.Status.COMPLETED
             locked.completed_at = timezone.now()

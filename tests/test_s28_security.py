@@ -1,6 +1,5 @@
 """Stage 28: auth boundaries and credential output are hostile-input safe."""
 
-
 import pytest
 from apps.exchanges.adapters import PermissionReport
 from apps.exchanges.security import CredentialVault

@@ -26,7 +26,16 @@ def permission_payload(report):
         "can_withdraw": report.can_withdraw,
         "ip_restricted": report.ip_restricted,
         "account_reference_hash": reference_hint,
-        "notes": [str(note)[:160] for note in report.notes[:10]],
+        # Adapter diagnostic text may contain provider responses or credentials.
+        # Only bounded machine codes may cross the API boundary.
+        "notes": [
+            note
+            for note in report.notes[:10]
+            if isinstance(note, str)
+            and len(note) <= 48
+            and note.isascii()
+            and all(char.islower() or char.isdigit() or char == "_" for char in note)
+        ],
     }
 
 

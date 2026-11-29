@@ -18,9 +18,12 @@ class RequestLimitMiddleware:
     def __call__(self, request):
         length = request.META.get("CONTENT_LENGTH", "")
         try:
-            if length and int(length) > settings.REQUEST_BODY_MAX_BYTES:
+            size = int(length) if length else 0
+            if size < 0:
+                raise ValueError("negative content length")
+            if size > settings.REQUEST_BODY_MAX_BYTES:
                 return JsonResponse({"error": "payload_too_large"}, status=413)
-        except ValueError:
+        except (ValueError, TypeError):
             return JsonResponse({"error": "invalid_content_length"}, status=400)
         policy = self._policy(request)
         if policy:
@@ -32,6 +35,11 @@ class RequestLimitMiddleware:
     @staticmethod
     def _policy(request):
         path = request.path_info
+        if request.method == "POST" and path in {
+            "/settings/security/step-up/",
+            "/auth/password-reset/",
+        }:
+            return "auth-sensitive", 5
         if path in {"/api/v1/smart-paste/", "/api/v1/inbox/receive/"}:
             return "parser", settings.PARSER_RATE_LIMIT_PER_MINUTE
         if path == "/api/v1/markets/stream/":

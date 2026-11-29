@@ -23,7 +23,7 @@ def _parse_keys():
             version_text, encoded = value.split(":", 1)
             version = int(version_text)
             key = base64.urlsafe_b64decode(encoded.encode())
-        except (ValueError, TypeError) as error:
+        except (ValueError, TypeError, base64.binascii.Error) as error:
             raise ImproperlyConfigured(
                 "EXCHANGE_CREDENTIAL_KEYS entries must use version:urlsafe-base64 format."
             ) from error
@@ -93,7 +93,7 @@ class CredentialVault:
             raw = base64.urlsafe_b64decode(account.credentials_encrypted.encode())
             plaintext = AESGCM(key).decrypt(raw[:12], raw[12:], self.aad(account))
             value = json.loads(plaintext)
-        except (ValueError, InvalidTag, json.JSONDecodeError) as error:
+        except (ValueError, InvalidTag, json.JSONDecodeError, base64.binascii.Error) as error:
             raise ValidationError("اطلاعات رمزنگاری‌شده قابل اعتبارسنجی نیست.") from error
         if not isinstance(value, dict):
             raise ValidationError("ساختار اطلاعات رمزنگاری‌شده معتبر نیست.")

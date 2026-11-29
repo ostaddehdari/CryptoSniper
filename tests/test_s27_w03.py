@@ -1,7 +1,9 @@
 """Stage27 form modes and owner-scoped Watchlist handoff."""
 
+import re
 import uuid
 from decimal import Decimal
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -12,6 +14,21 @@ from apps.trading.intent import queue_paper_trade
 from django.core.exceptions import ValidationError
 from django.urls import reverse
 from test_trading_stage08 import paper_account
+
+
+def test_installer_exports_every_supported_source_revision_to_python():
+    installer = (
+        Path(__file__).resolve().parents[1] / "scripts/cryptosniper-stage24-rebuild-run.sh"
+    ).read_text()
+    allowlist = installer.split("if state.get('SOURCE_COMMIT') not in {", 1)[1].split("}:", 1)[0]
+    needed = set(re.findall(r"os\.environ\['([A-Z0-9_]+SOURCE_COMMIT)'\]", allowlist))
+    exports = set(
+        name
+        for line in installer.splitlines()
+        if line.strip().startswith("export ")
+        for name in line.strip().split()[1:]
+    )
+    assert needed and needed <= exports
 
 
 def values(account, market, mode="limit"):

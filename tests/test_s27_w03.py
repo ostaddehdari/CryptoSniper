@@ -51,7 +51,7 @@ def test_market_preview_requires_fresh_quote_and_never_queues_paper(django_user_
             Decimal("140") / Decimal("13"),
             Decimal("200") / Decimal("13"),
         ]
-        approve_plan(owner, plan.pk, plan.revision)
+        plan = approve_plan(owner, plan.pk, plan.revision)
     assert plan.approved_snapshot["entry_mode"] == "market"
     with pytest.raises(ValidationError, match="Paper"):
         queue_paper_trade(owner, plan.pk, request_key=uuid.uuid4())

@@ -10,7 +10,7 @@
         <div data-manual-hint class="s24-muted" role="status">قیمت و موجودی پس از انتخاب بازار نمایش داده می‌شوند.</div>
         <label>{{ form.entry_mode.label }}{{ form.entry_mode }}{{ form.entry_mode.errors }}</label>
         <p class="s24-muted" data-entry-mode-hint>Limit: قیمت ورود را تعیین کنید. Market: قیمت فعلی تنها برای برآورد است؛ هیچ سفارش واقعی ارسال نمی‌شود.</p>
-        {% for field in form %}{% if field.name != 'client_token' and field.name != 'origin_signal' and field.name != 'account' and field.name != 'market' and field.name != 'entry_mode' %}<label class="{% if field.field.widget.input_type == 'checkbox' %}s24-check{% endif %}">{{ field.label }}{{ field }}{{ field.errors }}</label>{% if field.name == 'tp1' or field.name == 'tp2' or field.name == 'tp3' %}<output class="s24-distance" data-tp-distance="{{ field.name }}" aria-live="polite">فاصله از ورود: —</output>{% endif %}{% endfor %}
+        {% for field in form %}{% if field.name != 'client_token' and field.name != 'origin_signal' and field.name != 'account' and field.name != 'market' and field.name != 'entry_mode' %}<label class="{% if field.field.widget.input_type == 'checkbox' %}s24-check{% endif %}">{{ field.label }}{{ field }}{{ field.errors }}</label>{% if field.name == 'tp1' or field.name == 'tp2' or field.name == 'tp3' %}<output class="s24-distance" data-tp-distance="{{ field.name }}" aria-live="polite">فاصله از ورود: —</output>{% endif %}{% endif %}{% endfor %}
         <p class="s24-muted" data-trailing-hint>Trailing TP پس از هدف انتخاب‌شده فعال می‌شود.</p>
         <button class="s24-button primary s24-submit" type="submit">ذخیره پیش‌نویس و نمایش محاسبات</button>
       </form>

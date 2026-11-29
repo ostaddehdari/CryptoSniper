@@ -83,7 +83,20 @@ def monitor_services():
         snapshot = service_snapshot()
         cache.set("operations:service-snapshot", snapshot, timeout=125)
         if snapshot["status"] != "healthy":
-            logger.warning("Operational service snapshot is degraded")
+            from apps.core.observability import correlation_id
+
+            token = correlation_id.set(snapshot["correlation_id"])
+            try:
+                logger.warning(
+                    "Operational snapshot degraded: queues=%s feed_missing=%s "
+                    "feed_lag=%s pending=%s",
+                    [item["name"] for item in snapshot["queues"] if not item["fresh"]],
+                    snapshot["feed_missing"],
+                    snapshot["feed_lag_seconds"],
+                    snapshot["oldest_pending_seconds"],
+                )
+            finally:
+                correlation_id.reset(token)
         return snapshot
 
 

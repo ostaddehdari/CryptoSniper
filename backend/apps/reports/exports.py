@@ -8,7 +8,8 @@ def safe_csv_cell(value):
     if isinstance(value, Number):
         return str(value)
     text = str(value)
-    stripped = text.lstrip()
+    # Spreadsheet engines may ignore invisible prefix characters before a formula.
+    stripped = text.lstrip(" \t\r\n\ufeff\u200b\u200c\u200d")
     if stripped.startswith(("=", "+", "-", "@", "\t", "\r", "\n")):
         return "'" + text
     return text

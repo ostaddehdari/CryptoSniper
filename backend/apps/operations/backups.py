@@ -114,6 +114,8 @@ def decrypt_file(source, destination, passphrase):
 def prune_backups(directory, *, keep_daily=14, keep_weekly=8):
     directory = Path(directory)
     removed = []
+    if keep_daily < 1 or keep_weekly < 1:
+        raise ValueError("Retention must keep at least one daily and weekly backup.")
     for label, keep in (("daily", keep_daily), ("weekly", keep_weekly)):
         candidates = sorted(
             (
@@ -162,7 +164,8 @@ def create_backup(passphrase, *, weekly=False, runner=subprocess.run):
             stderr=subprocess.PIPE,
         )
         plain_sha = encrypt_file(dump, final, passphrase)
-    archive_sha = hashlib.file_digest(final.open("rb"), "sha256").hexdigest()
+    with final.open("rb") as archive_stream:
+        archive_sha = hashlib.file_digest(archive_stream, "sha256").hexdigest()
     manifest = {
         "archive": final.name,
         "archive_sha256": archive_sha,
@@ -184,8 +187,25 @@ def create_backup(passphrase, *, weekly=False, runner=subprocess.run):
             temporary.chmod(0o600)
             os.replace(temporary, offsite_dir / source.name)
         offsite = str(offsite_dir / final.name)
-    prune_backups(output)
-    return {**manifest, "path": str(final), "offsite_path": offsite}
+    removed = prune_backups(output)
+    return {**manifest, "path": str(final), "offsite_path": offsite, "retention_removed": removed}
+
+
+def _verify_manifest(archive, plaintext_sha):
+    archive = Path(archive)
+    manifest_path = archive.with_suffix(archive.suffix + ".json")
+    if not manifest_path.is_file() or manifest_path.is_symlink():
+        raise ValueError("Backup manifest is required for restore verification.")
+    manifest = json.loads(manifest_path.read_text())
+    if manifest.get("archive") != archive.name:
+        raise ValueError("Backup manifest archive identity mismatch.")
+    with archive.open("rb") as archive_stream:
+        encrypted_sha = hashlib.file_digest(archive_stream, "sha256").hexdigest()
+    if encrypted_sha != manifest.get("archive_sha256") or plaintext_sha != manifest.get(
+        "plaintext_sha256"
+    ):
+        raise ValueError("Backup checksum mismatch.")
+    return manifest
 
 
 def verify_restore(
@@ -210,6 +230,9 @@ def verify_restore(
     with tempfile.TemporaryDirectory(prefix="cryptosniper-restore-") as work:
         dump = Path(work) / "database.dump"
         header = decrypt_file(archive, dump, passphrase)
+        with dump.open("rb") as dump_stream:
+            plaintext_sha = hashlib.file_digest(dump_stream, "sha256").hexdigest()
+        manifest = _verify_manifest(archive, plaintext_sha)
         with psycopg.connect(admin_url, autocommit=True) as admin:
             admin.execute(
                 sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
@@ -248,7 +271,13 @@ def verify_restore(
                     0
                 ]
                 audit = restored.execute("SELECT count(*) FROM accounts_auditlog").fetchone()[0]
-            return {"status": "verified", "migrations": migrations, "audit_rows": audit, **header}
+            return {
+                "status": "verified",
+                "migrations": migrations,
+                "audit_rows": audit,
+                "archive_sha256": manifest["archive_sha256"],
+                **header,
+            }
         finally:
             if not keep_database:
                 with psycopg.connect(admin_url, autocommit=True) as admin:

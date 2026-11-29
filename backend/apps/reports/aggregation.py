@@ -87,7 +87,13 @@ def rebuild_user_reports(user_id):
     kept = []
     for key, values in grouped.items():
         fingerprint = hashlib.sha256(
-            (user.timezone + ":" + ",".join(map(str, values.pop("trade_ids")))).encode()
+            (
+                user.timezone
+                + ":"
+                + ",".join(map(str, values.pop("trade_ids")))
+                + ":"
+                + ",".join(f"{field}={values[field]}" for field in sorted(values))
+            ).encode()
         ).hexdigest()
         identity = {
             "owner": user,

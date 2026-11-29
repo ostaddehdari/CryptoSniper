@@ -1,6 +1,7 @@
 """Small, bounded operational snapshot for UI, API and external monitors."""
 
 from datetime import timedelta
+from uuid import uuid4
 
 from django.conf import settings
 from django.core.cache import cache
@@ -49,9 +50,13 @@ def service_snapshot():
         beat = None
         telegram_heartbeat = None
     beat_seen = parse_datetime(beat.get("seen_at", "")) if isinstance(beat, dict) else None
-    protections = TradeProtection.objects.filter(coverage=TradeProtection.Coverage.MONITORED)
+    protections = TradeProtection.objects.filter(
+        coverage=TradeProtection.Coverage.MONITORED,
+        trade__state__in=("open", "partially_filled"),
+    )
     ticks = [row.last_tick_at for row in protections.only("last_tick_at") if row.last_tick_at]
     feed_lag = max(int((now - value).total_seconds()) for value in ticks) if ticks else None
+    feed_missing = protections.count() != len(ticks)
     pending = ExecutionOutbox.objects.exclude(state="done")
     oldest = pending.order_by("created_at").values_list("created_at", flat=True).first()
     errors = UserExchangeAccount.objects.filter(status=UserExchangeAccount.Status.ERROR).count()
@@ -69,9 +74,14 @@ def service_snapshot():
         and not pending.filter(dead_letter=True).exists()
         and errors == 0
         and (telegram_accounts == 0 or telegram_fresh)
+        and not feed_missing
+        and (feed_lag is None or feed_lag <= 95)
+        and (oldest is None or now - oldest <= timedelta(seconds=95))
+        and all(item["lag_seconds"] is None or item["lag_seconds"] <= 95 for item in queues)
     )
     return {
         "status": "healthy" if healthy else "degraded",
+        "correlation_id": str(uuid4()),
         "observed_at": now.isoformat(),
         "queues": queues,
         "scheduler": {
@@ -80,6 +90,7 @@ def service_snapshot():
         },
         "oldest_pending_seconds": int((now - oldest).total_seconds()) if oldest else 0,
         "feed_lag_seconds": feed_lag,
+        "feed_missing": feed_missing,
         "exchange_accounts_in_error": errors,
         "telegram_listener": {
             "status": (

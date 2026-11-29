@@ -226,7 +226,9 @@ def execute_live_spot_order(order_id):
                 LiveSpotOrder.State.UNCERTAIN if submitted else LiveSpotOrder.State.FAILED
             )
             locked.error_code = (
-                "unknown_outcome" if submitted else getattr(error, "code", "permanent_validation")
+                "unknown_outcome"
+                if submitted
+                else (getattr(error, "code", None) or "permanent_validation")
             )
             locked.save(update_fields=("state", "error_code", "updated_at"))
         return {"status": "uncertain" if submitted else "failed"}

@@ -73,7 +73,8 @@ def test_watchlist_prefills_only_readable_market_and_no_other_owner(client, djan
     assert f'value="{market.pk}" selected' in manual
     paste = client.get(reverse("smart-paste") + f"?market={market.pk}").content.decode()
     assert "BTC/USDT" in paste
-    assert "Entry:" not in paste.split('id="smart-raw"')[1].split("</textarea>")[0]
+    textarea_value = paste.split('id="smart-raw"', 1)[1].split(">", 1)[1].split("</textarea>", 1)[0]
+    assert textarea_value.strip() == "BTC/USDT"
     client.force_login(stranger)
     manual = client.get(reverse("manual-new") + f"?market={market.pk}").content.decode()
     paste = client.get(reverse("smart-paste") + f"?market={market.pk}").content.decode()

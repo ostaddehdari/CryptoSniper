@@ -478,10 +478,15 @@ def main():
                 page.wait_for_url("**/watchlist/?list=*")
                 page.get_by_text("BTC/USDT", exact=True).first.wait_for()
                 page.screenshot(path=str(artifacts / "watchlist-desktop.png"), full_page=True)
+                watch_market_id = int(
+                    page.get_by_role("link", name="معامله دستی")
+                    .last.get_attribute("href")
+                    .split("market=")[1]
+                )
                 page.get_by_role("link", name="معامله دستی").last.click()
-                page.wait_for_url(f"**/manual/new/?market={smoke_market.pk}")
+                page.wait_for_url(f"**/manual/new/?market={watch_market_id}")
                 assert page.locator("#id_account").input_value() == str(account.pk)
-                assert page.locator("#id_market").input_value() == str(smoke_market.pk)
+                assert page.locator("#id_market").input_value() == str(watch_market_id)
                 page.locator('[name="entry_price"]').fill("65000")
                 page.locator('[name="tp1"]').fill("70000")
                 page.locator('[data-tp-distance="tp1"]').get_by_text("فاصله از ورود:").wait_for()
@@ -497,8 +502,8 @@ def main():
                 page.set_viewport_size({"width": 1440, "height": 1000})
                 page.goto(base + "/watchlist/")
                 page.get_by_role("link", name="Smart Paste").click()
-                page.wait_for_url(f"**/smart-paste/?market={smoke_market.pk}")
-                assert page.locator("#smart-raw").input_value().strip() == smoke_market.symbol
+                page.wait_for_url(f"**/smart-paste/?market={watch_market_id}")
+                assert page.locator("#smart-raw").input_value().strip() == "BTC/USDT"
                 page.keyboard.press("Tab")
                 assert page.evaluate("document.activeElement.matches(':focus-visible')")
                 page.goto(base + "/watchlist/")

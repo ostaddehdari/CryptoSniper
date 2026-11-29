@@ -114,6 +114,10 @@ TRADING_MODE = "paper"
 # A second, explicit switch protects direct Spot writes. It never enables
 # futures/margin and account permission checks still fail closed.
 LIVE_TRADING_ENABLED = env.bool("LIVE_TRADING_ENABLED", default=False)
+# A provider enters this code-reviewed allowlist only after the separate S29
+# credential/sandbox/receipt/reconciliation acceptance has been recorded.
+# This is intentionally not an environment override.
+LIVE_SPOT_APPROVED_PROVIDERS = frozenset()
 SECOND_FACTOR_PROVIDER = env("SECOND_FACTOR_PROVIDER", default="")
 # Enable only when using an ASGI web process; Gunicorn WSGI uses bounded polling.
 MARKETDATA_SSE_ENABLED = env.bool("MARKETDATA_SSE_ENABLED", default=False)

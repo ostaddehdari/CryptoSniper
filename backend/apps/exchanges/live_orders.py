@@ -8,6 +8,8 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
+from apps.trading.boundary import require_approved_live_spot_provider
+
 from .adapters import (
     AdapterError,
     AuthenticationError,
@@ -92,6 +94,7 @@ def queue_live_spot_order(owner, account, cleaned):
         return existing, False
     if not settings.LIVE_TRADING_ENABLED:
         raise ValidationError("Live trading روی سرور خاموش است.")
+    require_approved_live_spot_provider(account)
     market = cleaned["market"]
     amount, price = validate_live_spot_intent(
         account,
@@ -154,6 +157,7 @@ def execute_live_spot_order(order_id):
             order.save(update_fields=("state", "error_code", "updated_at"))
             return {"status": "failed"}
         try:
+            require_approved_live_spot_provider(order.account)
             validate_live_spot_intent(
                 order.account,
                 order.market,
@@ -168,6 +172,7 @@ def execute_live_spot_order(order_id):
         order.state = LiveSpotOrder.State.SUBMITTING
         order.save(update_fields=("state", "updated_at"))
 
+    submitted = False
     try:
         adapter = get_adapter(
             order.account.exchange.adapter_code,
@@ -181,14 +186,31 @@ def execute_live_spot_order(order_id):
             or permission.can_withdraw is not False
         ):
             raise ValidationError("مجوز Read+Spot بدون برداشت دیگر تأیید نمی‌شود.")
-        receipt = adapter.place_order(
-            client_order_id=order.client_order_id,
-            symbol=order.market.symbol,
-            side=order.side,
-            order_type=order.order_type,
-            amount=order.amount,
-            price=order.price,
-        )
+        # Re-read the account after the provider permission check and immediately
+        # before the irreversible request. A concurrent disable closes the gate.
+        with transaction.atomic():
+            current = (
+                UserExchangeAccount.objects.select_for_update()
+                .select_related("exchange")
+                .get(pk=order.account_id)
+            )
+            require_approved_live_spot_provider(current)
+            validate_live_spot_intent(
+                current, order.market, side=order.side, amount=order.amount, price=order.price
+            )
+            submitted = True
+            receipt = adapter.place_order(
+                client_order_id=order.client_order_id,
+                symbol=order.market.symbol,
+                side=order.side,
+                order_type=order.order_type,
+                amount=order.amount,
+                price=order.price,
+            )
+        _validate_receipt(order, receipt)
+        # An acknowledgment alone is not a fill/open-state receipt. Read back
+        # by provider order ID; an unavailable read leaves the intent uncertain.
+        receipt = adapter.fetch_order(receipt.order_id)
         _validate_receipt(order, receipt)
     except (
         AuthenticationError,
@@ -200,12 +222,14 @@ def execute_live_spot_order(order_id):
     ) as error:
         with transaction.atomic():
             locked = LiveSpotOrder.objects.select_for_update().get(pk=order_id)
-            locked.state, locked.error_code = (
-                LiveSpotOrder.State.FAILED,
-                getattr(error, "code", "permanent_validation"),
+            locked.state = (
+                LiveSpotOrder.State.UNCERTAIN if submitted else LiveSpotOrder.State.FAILED
+            )
+            locked.error_code = (
+                "unknown_outcome" if submitted else getattr(error, "code", "permanent_validation")
             )
             locked.save(update_fields=("state", "error_code", "updated_at"))
-        return {"status": "failed"}
+        return {"status": "uncertain" if submitted else "failed"}
     except (AdapterError, TimeoutError, OSError):
         # Provider may have accepted the request. Never submit a second copy automatically.
         with transaction.atomic():
@@ -253,15 +277,18 @@ def reconcile_live_spot_order(order_id):
         if order.external_order_id:
             receipt = adapter.fetch_order(order.external_order_id)
         else:
-            matches = [
-                row
-                for row in adapter.fetch_open_orders()
-                if row.client_order_id == order.client_order_id
-            ]
-            if len(matches) != 1:
-                raise_issue(order.account_id, key, "provider_outcome_unknown")
-                return "unknown"
-            receipt = matches[0]
+            if order.account.exchange.adapter_code == "weex":
+                receipt = adapter.fetch_order_by_client_id(order.client_order_id)
+            else:
+                matches = [
+                    row
+                    for row in adapter.fetch_open_orders()
+                    if row.client_order_id == order.client_order_id
+                ]
+                if len(matches) != 1:
+                    raise_issue(order.account_id, key, "provider_outcome_unknown")
+                    return "unknown"
+                receipt = matches[0]
         _validate_receipt(order, receipt)
     except (AdapterError, ValidationError, ValueError, TypeError):
         raise_issue(order.account_id, key, "provider_receipt_unverified")

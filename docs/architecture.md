@@ -61,3 +61,31 @@ Mode هر منبع Manual/Semi-Auto/Full-Auto است. Full-Auto پیش‌فرض 
 شبیه‌ساز، sandbox و live نتایج جدا دارند. نبود sandbox رسمی یا credentials باید شفاف باشد. هیچ معیار performance، اتصال واقعی یا استقرار روی هاست بدون شواهد انجام‌شده گزارش نشود. نسخه پایه در S20 با Manual/Smart Paste پذیرفته می‌شود؛ پذیرش Telethon و AI در آخر S21-W05 انجام می‌شود.
 
 قرارداد پذیرش Paper و تصمیم‌های باز مالک برای ادامه پس از S24 در [ثبت تصمیم S25](decisions/stage-25-paper-acceptance.md) آمده است. ممیزی schema، مراحل backfill و rollback و تمرین بازیابی مستقل در [قرارداد مهاجرت S25](decisions/stage-25-schema-and-recovery.md) ثبت شده‌اند. اعداد SLO، p95، ریسک و RPO/RTO تا تصویب صریح مقدار production ندارند.
+
+## S29: قرارداد و پذیرش جداگانهٔ Live Spot
+
+کد adapter و fixtureهای ساختگی، پذیرش سفارش واقعی نیستند. `LIVE_TRADING_ENABLED` به‌تنهایی
+هیچ provider را باز نمی‌کند؛ پذیرش کدبازبینی‌شده و پنج شاهد مستقل برای هر صرافی لازم است:
+محدودهٔ مجوز Read/Spot بدون برداشت، رسید سفارش آزمایشی، رسید لغو، تطبیق سفارش با شناسهٔ
+مشتری پس از نتیجهٔ نامعلوم، و تأیید اپراتور. `LIVE_SPOT_APPROVED_PROVIDERS` و
+`APPROVED_SPOT_EVIDENCE` پیش‌فرض خالی‌اند. تا تکمیل شواهد، همهٔ صرافی‌ها blocked هستند.
+
+| Provider | شناسهٔ مشتری در ثبت | بازیابی قابل اتکا با شناسه پس از نتیجهٔ نامعلوم | sandbox رسمی/مستقل | وضعیت پذیرش |
+| --- | --- | --- | --- | --- |
+| Bitunix | در اتصال فعلی خیر | خیر | تأیید نشده | blocked |
+| LBank | بله | مسیر کامل سفارش‌های پرشده تأیید نشده | تأیید نشده | blocked |
+| Nobitex | بله، آزمایشی | جستجوی clientOrderId فقط برای سفارش‌های open/active/inactive | مسیر testnet در adapter؛ پذیرش عملی انجام نشده | blocked |
+| WEEX | بله | GET با origClientOrderId در قرارداد مستند | پذیرش عملی هنوز انجام نشده | blocked |
+| Ourbit | بله در اتصال فعلی | قرارداد مستقل بازیابی تأیید نشده | تأیید نشده | blocked |
+
+مستندات اولیهٔ [WEEX Spot](https://www.weex.com/api-doc/catalog/core-trading-spot/api/rest-api/orderapi)،
+[Nobitex](https://github.com/nobitex/docs-api/blob/master/source/includes/_market_trade.md)
+و [Bitunix Spot](https://www.bitunix.com/api-docs/spots/en_us/order/) برای موارد مشخص
+بالا بررسی شده‌اند؛ ادعای اجرای sandbox برای هیچ‌کدام نداریم.
+
+در queue و worker، مجوز اتصال، بازار Spot، موجودی تازه و پذیرش provider دوباره بررسی
+می‌شوند. پیش از درخواست خارجی، قفل ردیف حساب تغییر هم‌زمان وضعیت آن را مهار می‌کند.
+پس از ارسال، timeout، پاسخ نامعتبر و شکست readback همگی «uncertain» هستند و هرگز
+به‌صورت کورکورانه دوباره ارسال نمی‌شوند. تطبیق فقط خواندنی است؛ نبودن سفارش در فهرست
+باز به معنی ردشدن آن نیست. برای روشن‌کردن هر provider باید شواهد پاکسازی‌شدهٔ همان
+محیط و بازبینی اپراتور در مخزن کنترل ثبت، سپس allowlist در commit جداگانه تغییر کند.

@@ -59,7 +59,10 @@ def test_add_exchange_does_not_white_screen_when_broker_is_down(
 
 @pytest.mark.django_db
 @override_settings(LIVE_TRADING_ENABLED=True)
-def test_live_boundary_rejects_stale_balance_and_bad_precision(django_user_model):
+def test_live_boundary_rejects_stale_balance_and_bad_precision(django_user_model, monkeypatch):
+    monkeypatch.setattr(
+        "apps.exchanges.live_orders.require_approved_live_spot_provider", lambda account: None
+    )
     user = django_user_model.objects.create_user(username="s23-live-boundary")
     account = create_simulator_account(user)
     sync_exchange_account(account)
@@ -105,7 +108,10 @@ def test_live_boundary_rejects_stale_balance_and_bad_precision(django_user_model
 
 @pytest.mark.django_db
 @override_settings(LIVE_TRADING_ENABLED=True)
-def test_live_order_is_durable_pending_before_provider_execution(django_user_model):
+def test_live_order_is_durable_pending_before_provider_execution(django_user_model, monkeypatch):
+    monkeypatch.setattr(
+        "apps.exchanges.live_orders.require_approved_live_spot_provider", lambda account: None
+    )
     user = django_user_model.objects.create_user(username="s23-live-durable")
     account = create_simulator_account(user)
     sync_exchange_account(account)

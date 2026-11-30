@@ -192,9 +192,7 @@ def test_nobitex_sandbox_host_is_explicit_and_invalid_environment_never_uses_liv
     sandbox = NobitexAdapter(environment="sandbox")
     sandbox.transport = RecordingTransport()
     sandbox._request("GET", "/users/wallets/list")
-    assert sandbox.transport.urls == [
-        "https://testnetapiv2.nobitex.ir/users/wallets/list"
-    ]
+    assert sandbox.transport.urls == ["https://testnetapiv2.nobitex.ir/users/wallets/list"]
 
     invalid = NobitexAdapter(environment="sandobx")
     invalid.transport = RecordingTransport()

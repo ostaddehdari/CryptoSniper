@@ -126,21 +126,37 @@ def _external_row(item):
     if policy:
         tp = [str(value) for value in (policy.tp1, policy.tp2, policy.tp3) if value is not None]
         stop = str(policy.effective_stop)
+    # A provider order is an instruction to buy/sell; a fill is an execution.
+    # Neither establishes the current holding without an explicitly adopted policy.
+    category = (
+        "managed_position"
+        if policy
+        else ("open_order" if item.kind == "order" else "execution_history")
+    )
     return {
         "key": f"external:{item.pk}",
         "kind": "external",
         "id": item.pk,
         "origin": "external",
-        "origin_label": "خارج از CryptoSniper",
+        "origin_label": {
+            "managed_position": "موقعیت مدیریت‌شدهٔ صرافی",
+            "open_order": "سفارش صرافی (موقعیت نیست)",
+            "execution_history": "سابقهٔ اجرای صرافی (موقعیت نیست)",
+        }[category],
+        "category": category,
+        "provider_id": item.external_id,
+        "account_id": item.account_id,
+        "account_label": item.account.label,
+        "observed_at": item.observed_at.isoformat(),
         "market_id": market.pk if market else None,
         "symbol": normalized["symbol"],
         "exchange": item.account.exchange.code,
         "side": normalized["side"],
         "entry": str(normalized["entry"] or ""),
         "amount": str(normalized["amount"] or ""),
-        "position_amount": str(normalized["amount"] or ""),
+        "position_amount": str(policy.remaining_amount) if policy else None,
         "state": state or "observed",
-        "open": open_state,
+        "open": open_state if policy else (item.kind == "order" and open_state),
         "tp": tp,
         "stop_loss": stop,
         "created_at": normalized["exact_time"].isoformat(),

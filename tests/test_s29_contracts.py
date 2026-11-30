@@ -214,9 +214,7 @@ def test_nobitex_open_orders_uses_current_spot_filter():
             self.urls.append(url)
             return {"status": "ok", "orders": []}
 
-    adapter = NobitexAdapter(
-        environment="sandbox", credentials={"api_key": "fixture-token"}
-    )
+    adapter = NobitexAdapter(environment="sandbox", credentials={"api_key": "fixture-token"})
     adapter.transport = RecordingTransport()
     assert adapter.fetch_open_orders() == []
     url = urlsplit(adapter.transport.urls[0])

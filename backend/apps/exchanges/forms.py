@@ -29,8 +29,8 @@ class ExchangeConnectionForm(forms.Form):
         label="API Key",
         required=False,
         strip=True,
-        widget=forms.TextInput(
-            attrs={"class": "input", "autocomplete": "off", "spellcheck": "false"}
+        widget=forms.PasswordInput(
+            attrs={"class": "input", "autocomplete": "new-password", "spellcheck": "false"}
         ),
     )
     api_secret = forms.CharField(

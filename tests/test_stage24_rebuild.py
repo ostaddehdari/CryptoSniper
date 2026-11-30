@@ -285,6 +285,37 @@ def test_unified_trades_and_archive(client, django_user_model):
 
 
 @pytest.mark.django_db
+def test_external_open_order_is_not_a_position(client, django_user_model):
+    user = django_user_model.objects.create_user(username="external-open-order")
+    other = django_user_model.objects.create_user(username="other-external-order")
+    trade = paper_trade(user)
+    other_trade = paper_trade(other)
+    order = ExternalObservation.objects.create(
+        account=trade.account,
+        kind="order",
+        external_id="BTCUSDT:provider-123",
+        payload={"symbol": "BTCUSDT", "side": "buy", "status": "open", "origQty": "2"},
+    )
+    ExternalObservation.objects.create(
+        account=other_trade.account,
+        kind="order",
+        external_id="BTCUSDT:private",
+        payload={"symbol": "BTCUSDT", "side": "buy", "status": "open", "origQty": "3"},
+    )
+    client.force_login(user)
+    payload = client.get(reverse("api-stage24-trades")).json()
+    rows = [row for row in payload["trades"] if row["kind"] == "external"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["id"] == order.pk
+    assert row["category"] == "open_order"
+    assert row["provider_id"] == "BTCUSDT:provider-123"
+    assert row["account_id"] == trade.account_id
+    assert row["position_amount"] is None
+    assert "موقعیت نیست" in row["origin_label"]
+
+
+@pytest.mark.django_db
 def test_refresh_is_real_read_sync(client, django_user_model):
     user = django_user_model.objects.create_user(username="s24-real-refresh")
     paper_trade(user)

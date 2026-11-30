@@ -423,7 +423,7 @@
   function tradeRow(row) {
     const originClass = row.origin === "external" ? "external" : "";
     return `<tr data-trade-key="${esc(row.key)}">
-      <td><strong dir="ltr">${esc(row.symbol || "—")}</strong><br><small>${esc(row.exchange || "")}</small></td>
+      <td><strong dir="ltr">${esc(row.symbol || "—")}</strong><br><small>${esc(row.exchange || "")}${row.account_label ? " · " + esc(row.account_label) : ""}</small></td>
       <td><span class="origin ${originClass}">${esc(row.origin_label)}</span></td>
       <td>${esc(row.side || "—")}</td><td>${n(row.entry)}</td><td>${esc(row.state || "—")}</td>
       <td>${faDate(row.updated_at)}</td>
@@ -471,9 +471,12 @@
 
   function tradeDetail(row) {
     const levels = (row.tp || []).map((v,i)=>`<div class="s24-level tp"><b>TP${i+1}</b><span>${n(v)}</span></div>`).join("");
+    const external = row.kind === "external"
+      ? `<div class="s24-fact"><span>شناسه صرافی</span><strong dir="ltr">${esc(row.provider_id || "—")}</strong></div><div class="s24-fact"><span>آخرین مشاهده</span><strong>${faDate(row.observed_at)}</strong></div>`
+      : "";
     return `<div class="hero"><span>${esc(row.origin_label)}</span><strong dir="ltr">${esc(row.symbol || "—")}</strong><span>${esc(row.exchange || "")} · ${esc(row.side || "")}</span></div>
       <div class="s24-trade-levels"><div class="s24-level"><b>Entry</b><span>${n(row.entry)}</span></div><div class="s24-level"><b>Amount</b><span>${n(row.amount)}</span></div>${levels}${row.stop_loss ? `<div class="s24-level sl"><b>Stop Loss</b><span>${n(row.stop_loss)}</span></div>` : ""}</div>
-      <div class="s24-fact"><span>وضعیت</span><strong>${esc(row.state || "—")}</strong></div>`;
+      <div class="s24-fact"><span>وضعیت</span><strong>${esc(row.state || "—")}</strong></div>${external}`;
   }
 
   async function selectTrade(row) {

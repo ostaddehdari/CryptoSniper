@@ -207,7 +207,10 @@ class NobitexAdapter(SpotAdapterBase):
 
     def fetch_open_orders(self):
         payload = self._request(
-            "GET", "/market/orders/list", {"status": "open", "tradeType": "spot", "details": 2}, signed=True
+            "GET",
+            "/market/orders/list",
+            {"status": "open", "tradeType": "spot", "details": 2},
+            signed=True,
         )
         return [self._nobitex_order(item) for item in payload.get("orders", [])]
 

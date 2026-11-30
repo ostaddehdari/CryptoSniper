@@ -22,7 +22,7 @@ from .spot_base import SpotAdapterBase, canonical_symbol, decimal, observed_at, 
 class NobitexAdapter(SpotAdapterBase):
     code = "nobitex"
     base_url = "https://apiv2.nobitex.ir"
-    sandbox_url = "https://testnetapi.nobitex.ir"
+    sandbox_url = "https://testnetapiv2.nobitex.ir"
 
     def _token(self):
         token = self.credentials.get("api_key", "")
@@ -41,6 +41,8 @@ class NobitexAdapter(SpotAdapterBase):
         elif params is not None:
             headers["Content-Type"] = "application/json"
             body = json.dumps(params, separators=(",", ":"))
+        if self.environment not in {"sandbox", "paper", "live"}:
+            raise UnsupportedOperationError("محیط نوبیتکس نامعتبر است؛ درخواست خارجی ارسال نشد.")
         base = self.sandbox_url if self.environment == "sandbox" else self.base_url
         payload = self.transport.request(
             method,

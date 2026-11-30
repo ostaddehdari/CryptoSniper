@@ -175,3 +175,29 @@ def test_provider_read_submit_cancel_and_reconcile_contract_fixture(code):
     assert adapter.fetch_order(receipt.order_id).order_id == receipt.order_id
     assert adapter.fetch_open_orders()[0].order_id == receipt.order_id
     assert len(transport.calls) >= 7
+
+
+def test_nobitex_sandbox_host_is_explicit_and_invalid_environment_never_uses_live():
+    from apps.exchanges.adapters import UnsupportedOperationError
+    from apps.exchanges.nobitex import NobitexAdapter
+
+    class RecordingTransport:
+        def __init__(self):
+            self.urls = []
+
+        def request(self, method, url, headers=None, body=None, timeout=10):
+            self.urls.append(url)
+            return {"status": "ok", "wallets": []}
+
+    sandbox = NobitexAdapter(environment="sandbox")
+    sandbox.transport = RecordingTransport()
+    sandbox._request("GET", "/users/wallets/list")
+    assert sandbox.transport.urls == [
+        "https://testnetapiv2.nobitex.ir/users/wallets/list"
+    ]
+
+    invalid = NobitexAdapter(environment="sandobx")
+    invalid.transport = RecordingTransport()
+    with pytest.raises(UnsupportedOperationError):
+        invalid._request("GET", "/users/wallets/list")
+    assert invalid.transport.urls == []

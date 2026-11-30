@@ -99,3 +99,9 @@ Mode هر منبع Manual/Semi-Auto/Full-Auto است. Full-Auto پیش‌فرض 
 testnet و اعتبار کلید آزمایشی هنوز تأیید نشده و هیچ سفارش آزمایشی ثبت نشده است. جستجوی
 `clientOrderId` در [قرارداد رسمی سفارش‌ها](https://github.com/nobitex/docs-api/blob/master/source/includes/_market_trade.md)
 برای همهٔ وضعیت‌های نهایی تضمین نشده است؛ لذا Nobitex همچنان blocked و Live خاموش می‌ماند.
+
+
+فهرست سفارش‌های باز Nobitex از `status=open` و `tradeType=spot` استفاده می‌کند؛
+`active` در [مستندات رسمی فهرست سفارش‌ها](https://github.com/nobitex/docs-api/blob/master/source/includes/_market_trade.md)
+فیلتر قدیمیِ پشتیبانی‌نشده معرفی شده است. این اصلاح فقط خواندنی است و بدون حساب
+آزمایشی و receipt عملی، پذیرش provider یا مجوز Live ایجاد نمی‌کند.

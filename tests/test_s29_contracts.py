@@ -199,3 +199,31 @@ def test_nobitex_sandbox_host_is_explicit_and_invalid_environment_never_uses_liv
     with pytest.raises(UnsupportedOperationError):
         invalid._request("GET", "/users/wallets/list")
     assert invalid.transport.urls == []
+
+
+def test_nobitex_open_orders_uses_current_spot_filter():
+    from urllib.parse import parse_qs
+
+    from apps.exchanges.nobitex import NobitexAdapter
+
+    class RecordingTransport:
+        def __init__(self):
+            self.urls = []
+
+        def request(self, method, url, headers=None, body=None, timeout=10):
+            self.urls.append(url)
+            return {"status": "ok", "orders": []}
+
+    adapter = NobitexAdapter(
+        environment="sandbox", credentials={"api_key": "fixture-token"}
+    )
+    adapter.transport = RecordingTransport()
+    assert adapter.fetch_open_orders() == []
+    url = urlsplit(adapter.transport.urls[0])
+    assert url.netloc == "testnetapiv2.nobitex.ir"
+    assert url.path == "/market/orders/list"
+    assert parse_qs(url.query) == {
+        "details": ["2"],
+        "status": ["open"],
+        "tradeType": ["spot"],
+    }

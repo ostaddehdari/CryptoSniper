@@ -29,6 +29,18 @@ def _rows(payload, required):
     return payload
 
 
+def _mark_missing_open_orders(account, observed_ids):
+    """An absent open order is unknown, not proof of a fill or cancellation."""
+    stale = ExternalObservation.objects.filter(account=account, kind="order")
+    if observed_ids:
+        stale = stale.exclude(external_id__in=observed_ids)
+    for item in stale.iterator(chunk_size=200):
+        if item.payload.get("observed_open") is False:
+            continue
+        item.payload = {**item.payload, "observed_open": False}
+        item.save(update_fields=("payload",))
+
+
 def _observe_binance(account):
     if (
         account.exchange.adapter_code != "binance"
@@ -121,12 +133,15 @@ def _observe_binance(account):
                     }
                 },
             )
+        observed_order_ids = set()
         for kind, rows, keys, id_field in [
             ("order", orders, allowed_order, "orderId"),
             ("fill", fills, allowed_fill, "id"),
         ]:
             for row in rows:
                 external_id = f"{row['symbol']}:{row[id_field]}"
+                if kind == "order":
+                    observed_order_ids.add(external_id)
                 if len(external_id) > 120:
                     raise ValidationError("شناسه خارجی بیش از حد طولانی است.")
                 observation, created = ExternalObservation.objects.update_or_create(
@@ -134,7 +149,11 @@ def _observe_binance(account):
                     kind=kind,
                     external_id=external_id,
                     defaults={
-                        "payload": {**{k: v for k, v in row.items() if k in keys}, "managed": False}
+                        "payload": {
+                            **{k: v for k, v in row.items() if k in keys},
+                            "managed": False,
+                            **({"observed_open": True} if kind == "order" else {}),
+                        }
                     },
                 )
                 if created:
@@ -147,6 +166,7 @@ def _observe_binance(account):
                             "kind": kind,
                         },
                     )
+        _mark_missing_open_orders(account, observed_order_ids)
         AccountControl.objects.update_or_create(
             account=account, defaults={"last_reconciled_at": now}
         )
@@ -231,6 +251,8 @@ def _external_id(payload):
 
 
 def _save_generic(account, kind, payload):
+    if kind == "order":
+        payload = {**payload, "observed_open": True}
     observation, created = ExternalObservation.objects.update_or_create(
         account=account,
         kind=kind,
@@ -269,10 +291,12 @@ def observe_external_account(account):
     if not permission.can_read or permission.can_withdraw is True:
         raise ValidationError("مجوز امن خواندن تأیید نشد.")
     balances = adapter.fetch_balance()
+    orders_supported = True
     try:
         orders = list(adapter.fetch_open_orders())[:200]
     except UnsupportedOperationError:
         orders = []
+        orders_supported = False
     try:
         history = list(adapter.fetch_trade_history())[:200]
     except UnsupportedOperationError:
@@ -308,8 +332,12 @@ def observe_external_account(account):
                     }
                 },
             )
+        observed_order_ids = set()
         for order in orders:
-            _save_generic(account, "order", _order_payload(order))
+            observation = _save_generic(account, "order", _order_payload(order))
+            observed_order_ids.add(observation.external_id)
+        if orders_supported:
+            _mark_missing_open_orders(account, observed_order_ids)
         for row in history:
             _save_generic(account, "history", _history_payload(row))
         AccountControl.objects.update_or_create(

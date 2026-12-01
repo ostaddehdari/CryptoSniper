@@ -223,6 +223,14 @@ def test_external_observations_are_readonly(monkeypatch, django_user_model):
     assert not Trade.objects.filter(account=account).exists()
     assert all(call[0] == "GET" for call in adapter.transport.calls)
 
+    order = ExternalObservation.objects.get(account=account, kind="order")
+    assert order.payload["observed_open"] is True
+    adapter.transport.responses["/api/v3/openOrders"] = []
+    assert observe_binance(account) == "read_only_snapshot"
+    order.refresh_from_db()
+    assert order.payload["observed_open"] is False
+    assert order.payload["status"] == "NEW"  # no fabricated fill/cancel receipt
+
 
 @pytest.mark.django_db
 def test_dead_letter_discard_is_safe_and_owner_scoped(client, django_user_model):

@@ -112,7 +112,14 @@ def _external_row(item):
             .order_by("market_type")
             .first()
         )
-    state = policy.state if policy else normalized["status"]
+    seen_open = (
+        item.payload.get("observed_open") is not False if isinstance(item.payload, dict) else True
+    )
+    state = (
+        policy.state
+        if policy
+        else (normalized["status"] if seen_open else "not_in_latest_open_orders")
+    )
     open_state = state in {
         "new",
         "open",
@@ -156,7 +163,12 @@ def _external_row(item):
         "amount": str(normalized["amount"] or ""),
         "position_amount": str(policy.remaining_amount) if policy else None,
         "state": state or "observed",
-        "open": open_state if policy else (item.kind == "order" and open_state),
+        "state_label": (
+            "در تازه‌ترین فهرست سفارش‌های باز نیست؛ نتیجه نامعلوم"
+            if not seen_open and not policy
+            else normalized["status_label"]
+        ),
+        "open": open_state if policy else (item.kind == "order" and seen_open and open_state),
         "tp": tp,
         "stop_loss": stop,
         "created_at": normalized["exact_time"].isoformat(),

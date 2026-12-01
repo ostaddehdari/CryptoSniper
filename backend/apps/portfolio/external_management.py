@@ -4,13 +4,90 @@ from decimal import ROUND_DOWN, Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from apps.accounts.audit import record_audit
 from apps.exchanges.adapters import AdapterError, get_adapter
 from apps.exchanges.live_orders import queue_live_spot_order
+from apps.exchanges.models import LiveSpotOrder, UserExchangeAccount
 from apps.exchanges.security import get_account_credentials
 from apps.exchanges.tasks import live_spot_order
 from apps.operations.models import ExternalObservation, ExternalTradePolicy
+
+from .external_utils import normalized_external
+
+BALANCE_MAX_AGE_SECONDS = 120
+
+
+def _validate_adoption(item, data, existing):
+    """Recheck the submitted contract under the account lock before creating a policy."""
+    account = item.account
+    observed = normalized_external(item)
+    if item.kind not in {"fill", "history"} or not observed["manageable"]:
+        raise ValidationError(
+            "فقط خرید اجراشده با رسید معتبر برای پذیرش مجاز است؛ سفارش باز موقعیت نیست."
+        )
+    if data.get("confirmed") is not True:
+        raise ValidationError("تأیید صریح مالک برای حجم و مبنای ورود لازم است.")
+    market = data.get("market")
+    if (
+        market is None
+        or market.exchange_id != account.exchange_id
+        or market.market_type != "spot"
+        or not market.active
+        or market.symbol.replace("/", "") != observed["symbol"].replace("/", "")
+    ):
+        raise ValidationError("بازار Spot این حساب با رسید اجرا تطبیق ندارد.")
+    amount = data.get("remaining_amount")
+    entry = data.get("entry_price")
+    if not amount or amount <= 0 or not entry or entry <= 0:
+        raise ValidationError("حجم باقی‌مانده و مبنای ورود معتبر لازم است.")
+    if observed["executed_amount"] is None or amount > observed["executed_amount"]:
+        raise ValidationError("حجم پذیرفته‌شده از مقدار اجراشدهٔ ثبت‌شده بیشتر است.")
+    if existing and existing.state in {"active", "exit_submitted"}:
+        raise ValidationError("سیاست فعال یا خروج در جریان را نمی‌توان دوباره پذیرفت.")
+    if (
+        existing
+        and existing.exit_order_id
+        and existing.exit_order.state not in {"failed", "cancelled"}
+    ):
+        raise ValidationError("تعهد خروج قبلی هنوز تعیین تکلیف نشده است.")
+    latest = (
+        account.balance_snapshots.select_for_update()
+        .filter(asset=market.base_asset, wallet_scope="spot")
+        .order_by("-captured_at")
+        .first()
+    )
+    if (
+        latest is None
+        or latest.captured_at > timezone.now()
+        or (timezone.now() - latest.captured_at).total_seconds() > BALANCE_MAX_AGE_SECONDS
+    ):
+        raise ValidationError("موجودی Spot تازه نیست؛ حساب را همگام کنید.")
+    reserved = sum(
+        ExternalTradePolicy.objects.filter(
+            observation__account=account,
+            market__base_asset=market.base_asset,
+            state__in=("active", "exit_submitted"),
+        )
+        .exclude(pk=existing.pk if existing else None)
+        .values_list("remaining_amount", flat=True),
+        Decimal(0),
+    )
+    pending_sell = sum(
+        (
+            max(order.amount - order.filled_amount, Decimal(0))
+            for order in LiveSpotOrder.objects.filter(
+                account=account,
+                market__base_asset=market.base_asset,
+                side="sell",
+                state__in=("pending", "submitting", "open", "partial", "uncertain"),
+            )
+        ),
+        Decimal(0),
+    )
+    if amount + reserved + pending_sell > latest.free_balance:
+        raise ValidationError("موجودی آزاد پس از تعهدهای خروج برای این حجم کافی نیست.")
 
 
 @transaction.atomic
@@ -23,19 +100,21 @@ def apply_external_policy(owner, observation_id, data):
     account = item.account
     if not settings.LIVE_TRADING_ENABLED:
         raise ValidationError("اجرای Live روی سرور خاموش است.")
+    UserExchangeAccount.objects.select_for_update().get(pk=account.pk)
+    account.refresh_from_db()
     if (
         account.environment != "live"
         or account.status != "connected"
         or not account.trading_enabled
+        or account.permissions.get("can_read") is not True
         or account.permissions.get("can_trade_spot") is not True
         or account.permissions.get("can_withdraw") is not False
     ):
         raise ValidationError("حساب برای مدیریت Live ایمن و مجاز نیست.")
     policy = ExternalTradePolicy.objects.select_for_update().filter(observation=item).first()
+    _validate_adoption(item, data, policy)
     if policy is None:
         policy = ExternalTradePolicy(observation=item)
-    elif policy.exit_order_id and policy.exit_order.state not in {"failed", "cancelled"}:
-        raise ValidationError("برای این معامله قبلاً سفارش خروج ثبت شده است.")
     policy.market = data["market"]
     for name in (
         "entry_price",

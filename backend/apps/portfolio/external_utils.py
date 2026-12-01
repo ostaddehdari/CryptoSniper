@@ -71,6 +71,14 @@ def normalized_external(item):
         ),
         None,
     )
+    executed_amount = next(
+        (
+            _decimal(payload.get(key))
+            for key in ("filled_amount", "executedQty", "matchedAmount", "dealVolume", "qty")
+            if _decimal(payload.get(key)) is not None
+        ),
+        None,
+    )
     raw_status = str(payload.get("status", "")).lower()
     if not raw_status and item.kind in {"fill", "history"}:
         raw_status = "filled"
@@ -107,11 +115,13 @@ def normalized_external(item):
     )
     manageable = (
         side == "buy"
-        and not (item.kind == "order" and payload.get("observed_open") is False)
-        and amount is not None
-        and amount > 0
+        and item.kind in {"fill", "history"}
+        and executed_amount is not None
+        and executed_amount > 0
+        and entry is not None
+        and entry > 0
         and (
-            item.kind in {"fill", "history"}
+            item.kind == "fill"
             or raw_status in {"partial", "partially_filled", "filled", "done", "completed"}
         )
     )
@@ -121,6 +131,7 @@ def normalized_external(item):
         "side_label": "Long / خرید" if side == "buy" else ("فروش" if side == "sell" else "نامشخص"),
         "entry": entry,
         "amount": amount,
+        "executed_amount": executed_amount,
         "status": raw_status,
         "status_label": status_label,
         "exact_time": exact,

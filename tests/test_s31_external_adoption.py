@@ -28,7 +28,12 @@ def setup_execution(user, *, executed="0.4", free="1", price="65000"):
         exchange=exchange,
         symbol="BTC/USDT",
         market_type="spot",
-        defaults={"base_asset": base, "quote_asset": quote, "active": True},
+        defaults={
+            "base_asset": base,
+            "quote_asset": quote,
+            "active": True,
+            "amount_step": Decimal("0.0001"),
+        },
     )
     account = UserExchangeAccount.objects.create(
         owner=user,

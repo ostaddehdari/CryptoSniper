@@ -42,6 +42,14 @@ def _validate_adoption(item, data, existing):
     entry = data.get("entry_price")
     if not amount or amount <= 0 or not entry or entry <= 0:
         raise ValidationError("حجم باقی‌مانده و مبنای ورود معتبر لازم است.")
+    if not market.amount_step or amount % market.amount_step:
+        raise ValidationError("Lot Step بازار یا حجم پذیرفته‌شده معتبر نیست.")
+    if (
+        not data.get("stop_loss")
+        or not data.get("tp1")
+        or not (data["stop_loss"] < entry < data["tp1"])
+    ):
+        raise ValidationError("SL و TP باید با مبنای ورود Spot Long سازگار باشند.")
     if observed["executed_amount"] is None or amount > observed["executed_amount"]:
         raise ValidationError("حجم پذیرفته‌شده از مقدار اجراشدهٔ ثبت‌شده بیشتر است.")
     if existing and existing.state in {"active", "exit_submitted"}:

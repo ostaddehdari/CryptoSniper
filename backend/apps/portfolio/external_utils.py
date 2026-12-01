@@ -107,6 +107,7 @@ def normalized_external(item):
     )
     manageable = (
         side == "buy"
+        and not (item.kind == "order" and payload.get("observed_open") is False)
         and amount is not None
         and amount > 0
         and (

@@ -425,7 +425,7 @@
     return `<tr data-trade-key="${esc(row.key)}">
       <td><strong dir="ltr">${esc(row.symbol || "—")}</strong><br><small>${esc(row.exchange || "")}${row.account_label ? " · " + esc(row.account_label) : ""}</small></td>
       <td><span class="origin ${originClass}">${esc(row.origin_label)}</span></td>
-      <td>${esc(row.side || "—")}</td><td>${n(row.entry)}</td><td>${esc(row.state || "—")}</td>
+      <td>${esc(row.side || "—")}</td><td>${n(row.entry)}</td><td>${esc(row.state_label || row.state || "—")}</td>
       <td>${faDate(row.updated_at)}</td>
       <td><button type="button" class="s24-button ghost" data-trade-archive="${esc(row.key)}">${row.archived_at ? "بازگردانی" : "حذف از دید"}</button></td>
     </tr>`;
@@ -476,14 +476,14 @@
       : "";
     return `<div class="hero"><span>${esc(row.origin_label)}</span><strong dir="ltr">${esc(row.symbol || "—")}</strong><span>${esc(row.exchange || "")} · ${esc(row.side || "")}</span></div>
       <div class="s24-trade-levels"><div class="s24-level"><b>Entry</b><span>${n(row.entry)}</span></div><div class="s24-level"><b>Amount</b><span>${n(row.amount)}</span></div>${levels}${row.stop_loss ? `<div class="s24-level sl"><b>Stop Loss</b><span>${n(row.stop_loss)}</span></div>` : ""}</div>
-      <div class="s24-fact"><span>وضعیت</span><strong>${esc(row.state || "—")}</strong></div>${external}`;
+      <div class="s24-fact"><span>وضعیت</span><strong>${esc(row.state_label || row.state || "—")}</strong></div>${external}`;
   }
 
   async function selectTrade(row) {
     state.selectedTrade = row;
     qs("[data-trade-symbol]").textContent = row.symbol || row.key;
     qs("[data-trade-origin]").textContent = row.origin_label || "—";
-    qs("[data-trade-status]").textContent = row.state || "—";
+    qs("[data-trade-status]").textContent = row.state_label || row.state || "—";
     qs("[data-trade-detail]").innerHTML = tradeDetail(row);
     const canvas = qs("[data-trade-chart]"), empty = qs("[data-trade-chart-empty]");
     if (!row.market_id) {

@@ -234,7 +234,7 @@ def _external_id(payload):
     identity = next(
         (
             payload.get(key)
-            for key in ("tradeId", "id", "orderId", "client_order_id", "clientOrderId")
+            for key in ("tradeId", "id", "orderId", "client_order_id", "clientOrderId", "order_id")
             if payload.get(key) not in {None, ""}
         ),
         None,

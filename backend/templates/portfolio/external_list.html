@@ -1,3 +1,40 @@
-{% extends 'shell.html' %}{% block title %}معاملات خارجی | CryptoSniper{% endblock %}{% block content %}
-<section class="s24-page"><div class="s24-section-head"><div><h1>معاملات خارجی</h1><p>سفارش‌ها و تاریخچه مشاهده‌شده از حساب‌های متصل؛ فقط پایش تا واگذاری صریح.</p></div><a class="s24-button" href="{% url 'app-shell' %}#/trades">Workspace معاملات</a></div><div class="s24-panel"><div class="s24-table-scroll"><table class="s24-table"><thead><tr><th>بازار</th><th>جهت</th><th>Entry</th><th>وضعیت</th><th>مقدار</th><th>زمان</th><th>حساب</th></tr></thead><tbody>{% for row in rows %}<tr><td><a href="{% url 'external-detail' row.item.pk %}"><strong dir="ltr">{{ row.symbol|default:row.item.external_id }}</strong></a></td><td>{{ row.side_label }}</td><td>{{ row.entry|default:'—' }}</td><td><span class="s24-status">{{ row.status_label }}</span></td><td>{{ row.amount|default:'—' }}</td><td>{{ row.exact_time|date:'Y/m/d H:i:s' }}</td><td>{{ row.item.account.label }}</td></tr>{% empty %}<tr><td colspan="7">هنوز معامله خارجی مشاهده نشده است.</td></tr>{% endfor %}</tbody></table></div></div></section>
+{% extends 'shell.html' %}
+{% block title %}مشاهدات صرافی | CryptoSniper{% endblock %}
+{% block content %}
+<section class="s24-page">
+  <div class="s24-section-head">
+    <div><h1>مشاهدات صرافی</h1><p>سفارش باز، سابقهٔ اجرا و موجودی حساب از هم جدا هستند. هیچ سفارش بازی به‌تنهایی موقعیت معاملاتی نیست.</p></div>
+    <a class="s24-button" href="{% url 'app-shell' %}#/trades">Workspace معاملات</a>
+  </div>
+  <div class="s24-panel">
+    <h2>موجودی مشاهده‌شده</h2>
+    <div class="s24-table-scroll"><table class="s24-table">
+      <thead><tr><th>حساب</th><th>دارایی</th><th>آزاد</th><th>قفل‌شده</th><th>آخرین مشاهده</th></tr></thead>
+      <tbody>{% for asset in assets %}<tr>
+        <td>{{ asset.account.exchange.name }} · {{ asset.account.label }}</td>
+        <td dir="ltr">{{ asset.external_id }}</td>
+        <td>{{ asset.payload.free|default:'—' }}</td>
+        <td>{{ asset.payload.locked|default:'—' }}</td>
+        <td>{{ asset.observed_at|date:'Y/m/d H:i:s' }}</td>
+      </tr>{% empty %}<tr><td colspan="5">هنوز موجودی از حساب‌های متصل مشاهده نشده است.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+  <div class="s24-panel">
+    <h2>سفارش‌ها و سابقهٔ اجرا</h2>
+    <div class="s24-table-scroll"><table class="s24-table">
+      <thead><tr><th>نوع</th><th>بازار</th><th>جهت</th><th>قیمت</th><th>وضعیت</th><th>مدیریت</th><th>مقدار</th><th>شناسه صرافی</th><th>آخرین مشاهده</th><th>حساب</th></tr></thead>
+      <tbody>{% for row in rows %}<tr>
+        <td>{{ row.kind_label }}</td>
+        <td><a href="{% url 'external-detail' row.item.pk %}"><strong dir="ltr">{{ row.symbol|default:row.item.external_id }}</strong></a></td>
+        <td>{{ row.side_label }}</td><td>{{ row.entry|default:'—' }}</td>
+        <td><span class="s24-status">{% if row.item.kind == 'order' and row.item.payload.observed_open == False %}در فهرست تازهٔ سفارش‌های باز نیست؛ نتیجه نامعلوم{% else %}{{ row.status_label }}{% endif %}</span></td>
+        <td>{% if row.manageable %}نیازمند پذیرش آگاهانه{% else %}غیرقابل مدیریت{% endif %}</td>
+        <td>{{ row.amount|default:'—' }}</td>
+        <td dir="ltr">{{ row.item.external_id }}</td>
+        <td>{{ row.item.observed_at|date:'Y/m/d H:i:s' }}</td>
+        <td>{{ row.item.account.exchange.name }} · {{ row.item.account.label }}</td>
+      </tr>{% empty %}<tr><td colspan="10">هنوز سفارش یا سابقهٔ اجرایی مشاهده نشده است.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+</section>
 {% endblock %}

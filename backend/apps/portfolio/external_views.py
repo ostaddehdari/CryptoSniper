@@ -61,11 +61,23 @@ def list_external(request):
         .select_related("account__exchange")
         .order_by("-observed_at")[:200]
     )
-    rows = [{"item": item, **normalized_external(item)} for item in items]
+    rows = [
+        {
+            "item": item,
+            "kind_label": "سفارش باز" if item.kind == "order" else "سابقهٔ اجرا",
+            **normalized_external(item),
+        }
+        for item in items
+    ]
+    assets = list(
+        ExternalObservation.objects.filter(account__owner=request.user, kind="asset")
+        .select_related("account__exchange")
+        .order_by("-observed_at")[:200]
+    )
     return render(
         request,
         "portfolio/external_list.html",
-        {"rows": rows, "nav": "dashboard"},
+        {"rows": rows, "assets": assets, "nav": "dashboard"},
     )
 
 

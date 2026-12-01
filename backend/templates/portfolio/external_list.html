@@ -22,17 +22,18 @@
   <div class="s24-panel">
     <h2>سفارش‌ها و سابقهٔ اجرا</h2>
     <div class="s24-table-scroll"><table class="s24-table">
-      <thead><tr><th>نوع</th><th>بازار</th><th>جهت</th><th>قیمت</th><th>وضعیت</th><th>مقدار</th><th>شناسه صرافی</th><th>آخرین مشاهده</th><th>حساب</th></tr></thead>
+      <thead><tr><th>نوع</th><th>بازار</th><th>جهت</th><th>قیمت</th><th>وضعیت</th><th>مدیریت</th><th>مقدار</th><th>شناسه صرافی</th><th>آخرین مشاهده</th><th>حساب</th></tr></thead>
       <tbody>{% for row in rows %}<tr>
         <td>{{ row.kind_label }}</td>
         <td><a href="{% url 'external-detail' row.item.pk %}"><strong dir="ltr">{{ row.symbol|default:row.item.external_id }}</strong></a></td>
         <td>{{ row.side_label }}</td><td>{{ row.entry|default:'—' }}</td>
         <td><span class="s24-status">{% if row.item.kind == 'order' and row.item.payload.observed_open == False %}در فهرست تازهٔ سفارش‌های باز نیست؛ نتیجه نامعلوم{% else %}{{ row.status_label }}{% endif %}</span></td>
+        <td>{% if row.manageable %}نیازمند پذیرش آگاهانه{% else %}غیرقابل مدیریت{% endif %}</td>
         <td>{{ row.amount|default:'—' }}</td>
         <td dir="ltr">{{ row.item.external_id }}</td>
         <td>{{ row.item.observed_at|date:'Y/m/d H:i:s' }}</td>
         <td>{{ row.item.account.exchange.name }} · {{ row.item.account.label }}</td>
-      </tr>{% empty %}<tr><td colspan="9">هنوز سفارش یا سابقهٔ اجرایی مشاهده نشده است.</td></tr>{% endfor %}</tbody>
+      </tr>{% empty %}<tr><td colspan="10">هنوز سفارش یا سابقهٔ اجرایی مشاهده نشده است.</td></tr>{% endfor %}</tbody>
     </table></div>
   </div>
 </section>

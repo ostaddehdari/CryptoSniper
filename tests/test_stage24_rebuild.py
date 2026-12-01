@@ -313,6 +313,21 @@ def test_external_open_order_is_not_a_position(client, django_user_model):
     assert row["account_id"] == trade.account_id
     assert row["position_amount"] is None
     assert "موقعیت نیست" in row["origin_label"]
+    order.payload["observed_open"] = False
+    order.save(update_fields=("payload",))
+    row = next(
+        row
+        for row in client.get(reverse("api-stage24-trades")).json()["trades"]
+        if row["key"] == f"external:{order.pk}"
+    )
+    assert row["open"] is False
+    assert row["state"] == "not_in_latest_open_orders"
+    assert "نامعلوم" in row["state_label"]
+    order.payload.update({"status": "partially_filled", "executedQty": "0.5"})
+    order.save(update_fields=("payload",))
+    from apps.portfolio.external_utils import normalized_external
+
+    assert normalized_external(order)["manageable"] is False
 
 
 @pytest.mark.django_db

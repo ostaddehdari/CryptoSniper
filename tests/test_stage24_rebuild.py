@@ -331,6 +331,41 @@ def test_external_open_order_is_not_a_position(client, django_user_model):
 
 
 @pytest.mark.django_db
+def test_external_inventory_separates_assets_and_owner_scoped_orders(client, django_user_model):
+    user = django_user_model.objects.create_user(username="external-inventory")
+    other = django_user_model.objects.create_user(username="other-inventory")
+    account = paper_trade(user).account
+    other_account = paper_trade(other).account
+    ExternalObservation.objects.create(
+        account=account,
+        kind="asset",
+        external_id="USDT",
+        payload={"free": "12.5", "locked": "2"},
+    )
+    ExternalObservation.objects.create(
+        account=account,
+        kind="order",
+        external_id="BTCUSDT:visible-order",
+        payload={"symbol": "BTCUSDT", "side": "buy", "status": "open", "origQty": "0.01"},
+    )
+    ExternalObservation.objects.create(
+        account=other_account,
+        kind="asset",
+        external_id="PRIVATE",
+        payload={"free": "900", "locked": "0"},
+    )
+    client.force_login(user)
+    response = client.get(reverse("external-list"))
+    assert response.status_code == 200
+    body = response.content.decode()
+    assert "موجودی مشاهده‌شده" in body
+    assert "سفارش باز" in body
+    assert "12.5" in body
+    assert "BTCUSDT:visible-order" in body
+    assert "PRIVATE" not in body
+
+
+@pytest.mark.django_db
 def test_refresh_is_real_read_sync(client, django_user_model):
     user = django_user_model.objects.create_user(username="s24-real-refresh")
     paper_trade(user)

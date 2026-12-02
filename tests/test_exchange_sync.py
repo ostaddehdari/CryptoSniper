@@ -1,10 +1,12 @@
 import json
+from unittest.mock import patch
 
 import pytest
 from apps.exchanges.adapters import AuthenticationError, PermissionReport
 from apps.exchanges.models import BalanceSnapshot, Exchange, ExchangeMarket, UserExchangeAccount
 from apps.exchanges.security import set_account_credentials
 from apps.exchanges.services import sync_exchange_account
+from django.db import IntegrityError
 from django.urls import reverse
 
 
@@ -94,6 +96,25 @@ def test_add_simulator_ignores_supplied_secret_and_disable_is_immediate(
     account.refresh_from_db()
     assert account.status == "disabled"
     assert not account.trading_enabled
+
+
+@pytest.mark.django_db
+def test_account_creation_never_echoes_database_row_on_integrity_error(client, django_user_model):
+    owner = django_user_model.objects.create_user(username="account-db-error")
+    client.force_login(owner)
+    exchange = Exchange.objects.get(code="simulator")
+    private_detail = "encrypted-credential-payload-must-not-leak"
+    with patch(
+        "apps.exchanges.forms.ExchangeConnectionForm.save",
+        side_effect=IntegrityError(private_detail),
+    ):
+        response = client.post(
+            reverse("exchange-account-add"),
+            {"exchange": exchange.pk, "label": "خطای پایگاه داده", "environment": "paper"},
+        )
+    assert response.status_code == 200
+    assert private_detail not in response.content.decode()
+    assert "اتصال ذخیره نشد" in response.content.decode()
 
 
 @pytest.mark.django_db

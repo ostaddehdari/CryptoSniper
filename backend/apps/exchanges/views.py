@@ -63,7 +63,14 @@ def add_exchange_account(request):
                         "account_id": account.pk,
                     },
                 )
-        except (ValidationError, IntegrityError, ImproperlyConfigured, ValueError) as error:
+        except IntegrityError:
+            # Database diagnostics can include an entire failing row. Do not
+            # echo encrypted credential blobs or provider metadata into HTML.
+            form.add_error(
+                None,
+                "اتصال ذخیره نشد؛ ساختار پایگاه داده یا نام تکراری را بررسی کنید.",
+            )
+        except (ValidationError, ImproperlyConfigured, ValueError) as error:
             form.add_error(None, "; ".join(getattr(error, "messages", [str(error)])))
         else:
             try:

@@ -6,4 +6,6 @@ Bitunix pending orders and cancellation now send the required symbol. Pending or
 
 External management now accepts TP4 and displays all four target levels on its chart and trade row, including an optional TP4 trailing trigger. This is a user-defined price level, not an exchange-native take-profit order or proof of execution.
 
+A production Nobitex account-creation error exposed an older database column (`last_error_code`) that the current model no longer declares. The forward-only compatibility migration sets its missing database default when that column exists, so fresh installs are unchanged. Its application on the target host must be verified before claiming that Nobitex account registration is repaired.
+
 This source change does not approve a provider or enable Live trading. A real order/close demonstration still needs a restricted account, exchange permission evidence, order/cancel/reconcile receipts and operator review. Direct close controls remain subsequent S31 work.

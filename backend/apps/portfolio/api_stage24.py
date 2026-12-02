@@ -131,7 +131,11 @@ def _external_row(item):
     tp = []
     stop = None
     if policy:
-        tp = [str(value) for value in (policy.tp1, policy.tp2, policy.tp3) if value is not None]
+        tp = [
+            str(value)
+            for value in (policy.tp1, policy.tp2, policy.tp3, policy.tp4)
+            if value is not None
+        ]
         stop = str(policy.effective_stop)
     # A provider order is an instruction to buy/sell; a fill is an execution.
     # Neither establishes the current holding without an explicitly adopted policy.

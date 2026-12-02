@@ -4,4 +4,6 @@ The owner prioritized account connection, prices, direct Spot execution and a ch
 
 Bitunix pending orders and cancellation now send the required symbol. Pending orders are read for up to eight owner-watchlisted or held-asset markets. Pairs outside that scope retain unknown state; absence is never treated as a fill or cancellation. The Bitunix chart stores public Spot candles under `bitunix_public` and labels their source. Price quotes remain display-only.
 
-This source change does not approve a provider or enable Live trading. A real order/close demonstration still needs a restricted account, exchange permission evidence, order/cancel/reconcile receipts and operator review. TP4 and direct close controls remain subsequent S31 work.
+External management now accepts TP4 and displays all four target levels on its chart and trade row, including an optional TP4 trailing trigger. This is a user-defined price level, not an exchange-native take-profit order or proof of execution.
+
+This source change does not approve a provider or enable Live trading. A real order/close demonstration still needs a restricted account, exchange permission evidence, order/cancel/reconcile receipts and operator review. Direct close controls remain subsequent S31 work.

@@ -195,7 +195,7 @@ def _external_overlay(user, observation_id):
     ]
     if policy:
         levels.append({"kind": "entry", "label": "Entry", "price": _number(policy.entry_price)})
-        for pos, value in ((1, policy.tp1), (2, policy.tp2), (3, policy.tp3)):
+        for pos, value in ((1, policy.tp1), (2, policy.tp2), (3, policy.tp3), (4, policy.tp4)):
             if value is not None:
                 levels.append({"kind": f"tp{pos}", "label": f"TP{pos}", "price": _number(value)})
         levels.append({"kind": "sl", "label": "SL", "price": _number(policy.effective_stop)})

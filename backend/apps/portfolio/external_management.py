@@ -44,6 +44,7 @@ def apply_external_policy(owner, observation_id, data):
         "tp1",
         "tp2",
         "tp3",
+        "tp4",
         "trailing_enabled",
         "trailing_sl_enabled",
         "trailing_trigger",
@@ -68,7 +69,7 @@ def apply_external_policy(owner, observation_id, data):
 
 
 def _target_price(policy):
-    return {1: policy.tp1, 2: policy.tp2, 3: policy.tp3}.get(policy.trailing_trigger)
+    return {1: policy.tp1, 2: policy.tp2, 3: policy.tp3, 4: policy.tp4}.get(policy.trailing_trigger)
 
 
 def monitor_policy(policy_id):

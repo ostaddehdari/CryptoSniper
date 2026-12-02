@@ -92,14 +92,16 @@ class ExternalTradePolicyForm(forms.Form):
         targets = [data["tp1"]]
         if data.get("tp2") is not None:
             targets.append(data["tp2"])
-        if data.get("tp3") is not None:
+        tp3 = data.get("tp3")
+        if tp3 is not None:
             if data.get("tp2") is None:
                 self.add_error("tp3", "TP3 بدون TP2 معتبر نیست.")
-            targets.append(data["tp3"])
-        if data.get("tp4") is not None:
-            if data.get("tp3") is None:
+            targets.append(tp3)
+        tp4 = data.get("tp4")
+        if tp4 is not None:
+            if tp3 is None:
                 self.add_error("tp4", "TP4 بدون TP3 معتبر نیست.")
-            targets.append(data["tp4"])
+            targets.append(tp4)
         if not (data["stop_loss"] < entry and all(tp > entry for tp in targets)):
             raise ValidationError("برای Spot Long باید SL پایین‌تر و TPها بالاتر از Entry باشند.")
         if targets != sorted(set(targets)):

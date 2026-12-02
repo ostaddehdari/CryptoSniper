@@ -94,6 +94,16 @@ def _validate_adoption(item, data, existing):
         ),
         Decimal(0),
     )
+    # A provider-side sell may reserve the same asset without a local LiveSpotOrder.
+    # Its absence from a later open-order response is not proof of cancellation.
+    for order in ExternalObservation.objects.filter(account=account, kind="order"):
+        observed_order = normalized_external(order)
+        if (
+            observed_order["side"] == "sell"
+            and observed_order["symbol"].replace("/", "") == market.symbol.replace("/", "")
+            and observed_order["status"] not in {"filled", "cancelled", "canceled", "failed"}
+        ):
+            raise ValidationError("سفارش فروش صرافی هنوز تعیین تکلیف نشده است؛ ابتدا تطبیق کنید.")
     if amount + reserved + pending_sell > latest.free_balance:
         raise ValidationError("موجودی آزاد پس از تعهدهای خروج برای این حجم کافی نیست.")
 

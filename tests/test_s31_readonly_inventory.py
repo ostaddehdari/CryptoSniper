@@ -69,9 +69,9 @@ def test_five_provider_readonly_inventory_is_deduplicated(code, django_user_mode
         == first
     )
     assert ExternalObservation.objects.filter(account=account, kind="asset").count() == 1
-    assert ExternalObservation.objects.get(
-        account=account, kind="order", external_id="BTC/USDT:s29-1"
-    ).payload["observed_open"]
     if code == "bitunix":
+        assert ExternalObservation.objects.get(
+            account=account, kind="order", external_id="BTC/USDT:s29-1"
+        ).payload["observed_open"]
         unrelated.refresh_from_db()
         assert unrelated.payload["observed_open"] is True

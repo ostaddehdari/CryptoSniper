@@ -1,5 +1,6 @@
 """Five Spot contracts exercised against synthetic provider-shaped responses only."""
 
+import json
 from decimal import Decimal
 from urllib.parse import urlsplit
 
@@ -11,10 +12,12 @@ class FixtureTransport:
     def __init__(self, responses):
         self.responses = responses
         self.calls = []
+        self.bodies = []
 
     def request(self, method, url, headers=None, body=None, timeout=10):
         path = urlsplit(url).path
         self.calls.append((method, path))
+        self.bodies.append((path, body))
         return self.responses[(method, path)]
 
 
@@ -173,7 +176,23 @@ def test_provider_read_submit_cancel_and_reconcile_contract_fixture(code):
     assert receipt.order_id == "s29-1"
     assert adapter.cancel_order(receipt.order_id).order_id == receipt.order_id
     assert adapter.fetch_order(receipt.order_id).order_id == receipt.order_id
-    assert adapter.fetch_open_orders()[0].order_id == receipt.order_id
+    open_orders = (
+        adapter.fetch_open_orders("BTC/USDT") if code == "bitunix" else adapter.fetch_open_orders()
+    )
+    assert open_orders[0].order_id == receipt.order_id
+    if code == "bitunix":
+        assert (
+            json.loads(next(body for path, body in transport.bodies if path.endswith("/cancel")))[
+                "orderIdList"
+            ][0]["symbol"]
+            == "BTCUSDT"
+        )
+        assert (
+            json.loads(
+                next(body for path, body in transport.bodies if path.endswith("/pending/list"))
+            )["symbol"]
+            == "BTCUSDT"
+        )
     assert len(transport.calls) >= 7
 
 

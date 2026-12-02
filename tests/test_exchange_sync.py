@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from apps.exchanges.adapters import AuthenticationError, PermissionReport
 from apps.exchanges.models import BalanceSnapshot, Exchange, ExchangeMarket, UserExchangeAccount
 from apps.exchanges.security import set_account_credentials
 from apps.exchanges.services import sync_exchange_account
@@ -122,3 +123,46 @@ def test_live_sync_cannot_reenable_paused_trading(django_user_model):
         sync_exchange_account(account)
     account.refresh_from_db()
     assert account.trading_enabled
+
+
+@pytest.mark.django_db
+def test_failed_sync_persists_safe_error_without_reopening_trading(django_user_model, monkeypatch):
+    owner = django_user_model.objects.create_user(username="sync-failed")
+    account = create_simulator_account(owner)
+    account.trading_enabled = True
+    account.save(update_fields=["trading_enabled", "updated_at"])
+
+    class RejectedAdapter:
+        def validate_credentials(self):
+            raise AuthenticationError("provider response must never be stored")
+
+    monkeypatch.setattr("apps.exchanges.services.get_adapter", lambda *a, **kw: RejectedAdapter())
+    with pytest.raises(AuthenticationError):
+        sync_exchange_account(account)
+    account.refresh_from_db()
+    assert account.status == "error"
+    assert account.trading_enabled is False
+    assert account.permissions == {"connection_error": "authentication_error"}
+
+
+@pytest.mark.django_db
+def test_read_only_account_connects_without_trade_permission(django_user_model, monkeypatch):
+    owner = django_user_model.objects.create_user(username="sync-read-only")
+    account = create_simulator_account(owner)
+
+    class ReadOnlyAdapter:
+        def validate_credentials(self):
+            return PermissionReport(True, False, False, False, True)
+
+        def fetch_markets(self):
+            return []
+
+        def fetch_balance(self):
+            return []
+
+    monkeypatch.setattr("apps.exchanges.services.get_adapter", lambda *a, **kw: ReadOnlyAdapter())
+    result = sync_exchange_account(account)
+    account.refresh_from_db()
+    assert result["status"] == account.status == "connected"
+    assert account.permissions["can_read"] is True
+    assert account.trading_enabled is False

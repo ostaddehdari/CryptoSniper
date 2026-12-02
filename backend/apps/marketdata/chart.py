@@ -18,7 +18,7 @@ from apps.signals.models import Signal, SignalOutcome
 from apps.trading.models import PaperExitFill, Trade
 
 from .feeds import get_quote, refresh_quote
-from .history import INTERVAL_MS, fetch_binance_history
+from .history import INTERVAL_MS, fetch_binance_history, fetch_bitunix_history
 from .models import HistoricalCandle
 from .search import eligible_markets
 
@@ -235,22 +235,28 @@ def api_chart(request):
     now = timezone.now()
     step_ms = INTERVAL_MS[interval]
     start = now - timedelta(milliseconds=step_ms * (bars + 10))
+    candle_provider = (
+        "bitunix_public" if market.exchange.adapter_code == "bitunix" else "binance_public"
+    )
     if getattr(settings, "MARKETDATA_REMOTE_HISTORY_ENABLED", True):
         try:
-            fetch_binance_history(
-                market.symbol,
-                start,
-                now + timedelta(minutes=1),
-                interval=interval,
-                max_pages=2,
-            )
+            if candle_provider == "bitunix_public":
+                fetch_bitunix_history(market.symbol, start, now, interval=interval, limit=bars + 10)
+            else:
+                fetch_binance_history(
+                    market.symbol,
+                    start,
+                    now + timedelta(minutes=1),
+                    interval=interval,
+                    max_pages=2,
+                )
         except ValidationError:
             # Keep the UI useful when the public reference provider does not list a pair.
             pass
 
     candles = list(
         HistoricalCandle.objects.filter(
-            provider="binance_public",
+            provider=candle_provider,
             symbol=market.symbol.upper(),
             interval=interval,
             open_time__gte=start,
@@ -264,7 +270,9 @@ def api_chart(request):
         quote = get_quote(market)
 
     candle_payloads = [_candle_payload(row) for row in candles]
-    provider_label = "Binance public candles"
+    provider_label = (
+        "Bitunix Spot candles" if candle_provider == "bitunix_public" else "Binance public candles"
+    )
     if quote and quote.get("price") and not quote.get("stale"):
         live_price = float(quote["price"])
         live_point = {
@@ -281,13 +289,19 @@ def api_chart(request):
         else:
             candle_payloads.append(live_point)
         source = str(quote.get("source") or market.exchange.adapter_code)
-        if market.exchange.adapter_code == "binance":
+        if candle_provider == "bitunix_public":
+            provider_label = (
+                f"{source} live + Bitunix Spot candles"
+                if candles
+                else f"{source} live · history unavailable"
+            )
+        elif market.exchange.adapter_code == "binance":
             provider_label = f"{source} live + Binance public candles"
         elif candles:
             provider_label = f"{source} live · Binance history reference"
         else:
             provider_label = f"{source} live · history unavailable"
-    elif market.exchange.adapter_code != "binance":
+    elif market.exchange.adapter_code != "binance" and not candles:
         provider_label = f"{market.exchange.code} · live quote unavailable"
     if quote and quote.get("stale"):
         provider_label = f"{market.exchange.code} · quote stale (display only)"
@@ -308,7 +322,8 @@ def api_chart(request):
                 "exchange": market.exchange.code,
             },
             "interval": interval,
-            "provider": str(quote.get("source")) if quote else "binance_public_display_reference",
+            "provider": str(quote.get("source")) if quote else candle_provider,
+            "candle_provider": candle_provider,
             "provider_label": provider_label,
             "quote": {
                 "price": quote.get("price") if quote else None,

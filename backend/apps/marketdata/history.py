@@ -1,17 +1,21 @@
 """Public historical-candle acquisition with strict normalization and bounded pages."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from django.core.exceptions import ValidationError
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from .models import HistoricalCandle
 
 BINANCE_KLINES = "https://api.binance.com/api/v3/klines"
+BITUNIX_KLINES = "https://openapi.bitunix.com/api/spot/v1/market/kline/history"
+BITUNIX_INTERVALS = {"1m": "1", "5m": "5", "15m": "15", "1h": "60", "4h": "240", "1d": "D"}
 INTERVAL_MS = {
     "1m": 60_000,
     "5m": 300_000,
@@ -44,6 +48,79 @@ def _decimal(value):
     if not number.is_finite() or number < 0:
         raise ValidationError("داده کندل عدد معتبر ندارد.")
     return number
+
+
+def fetch_bitunix_history(symbol, start, end, *, interval="1h", limit=300, transport=None):
+    """Store bounded public candles for the traded Bitunix pair, with source provenance."""
+    if interval not in BITUNIX_INTERVALS or start >= end or not 1 <= limit <= 500:
+        raise ValidationError("بازه یا تعداد کندل Bitunix معتبر نیست.")
+    transport = transport or PublicJsonTransport()
+    query = urlencode(
+        {
+            "symbol": symbol.replace("/", "").upper(),
+            "interval": BITUNIX_INTERVALS[interval],
+            "endTime": int(end.timestamp()) + 1,
+            "limit": limit,
+        }
+    )
+    payload = transport.request("GET", BITUNIX_KLINES + "?" + query, timeout=15)
+    if (
+        not isinstance(payload, dict)
+        or payload.get("code") not in {0, "0"}
+        or payload.get("success") is False
+        or not isinstance(payload.get("data"), list)
+        or len(payload["data"]) > limit
+    ):
+        raise ValidationError("پاسخ کندل Bitunix معتبر نیست.")
+    candles = []
+    for item in payload["data"]:
+        if not isinstance(item, dict):
+            raise ValidationError("ساختار کندل Bitunix معتبر نیست.")
+        if (
+            item.get("symbol")
+            and str(item["symbol"]).replace("/", "").upper() != symbol.replace("/", "").upper()
+        ):
+            raise ValidationError("نماد کندل با بازار معامله یکسان نیست.")
+        try:
+            observed = parse_datetime(str(item.get("ts", "")))
+        except ValueError as error:
+            raise ValidationError("زمان کندل Bitunix معتبر نیست.") from error
+        if observed is None or timezone.is_naive(observed):
+            raise ValidationError("زمان کندل Bitunix معتبر نیست.")
+        if observed < start or observed > end:
+            continue
+        prices = [_decimal(item.get(key)) for key in ("open", "high", "low", "close")]
+        opening, high, low, closing = prices
+        if low <= 0 or not (low <= opening <= high and low <= closing <= high):
+            raise ValidationError("محدوده قیمت کندل Bitunix معتبر نیست.")
+        candles.append(
+            HistoricalCandle(
+                provider="bitunix_public",
+                symbol=symbol.upper(),
+                interval=interval,
+                open_time=observed,
+                close_time=observed + timedelta(milliseconds=INTERVAL_MS[interval]),
+                open_price=opening,
+                high_price=high,
+                low_price=low,
+                close_price=closing,
+                volume=_decimal(item.get("volume", 0)),
+            )
+        )
+    HistoricalCandle.objects.bulk_create(
+        candles,
+        update_conflicts=True,
+        update_fields=(
+            "close_time",
+            "open_price",
+            "high_price",
+            "low_price",
+            "close_price",
+            "volume",
+        ),
+        unique_fields=("provider", "symbol", "interval", "open_time"),
+    )
+    return len(candles)
 
 
 def fetch_binance_history(symbol, start, end, *, interval="1h", transport=None, max_pages=20):

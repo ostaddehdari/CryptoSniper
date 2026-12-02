@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 import pytest
 from apps.exchanges.adapters import get_adapter
-from apps.exchanges.models import Exchange, UserExchangeAccount
+from apps.exchanges.models import Asset, Exchange, ExchangeMarket, UserExchangeAccount
+from apps.marketdata.models import Watchlist, WatchlistItem
 from apps.operations.external import observe_external_account
 from apps.operations.models import ExternalObservation
 from test_s29_contracts import FixtureTransport, fixture_for
@@ -26,6 +27,23 @@ def test_five_provider_readonly_inventory_is_deduplicated(code, django_user_mode
         permissions={"can_read": True, "can_trade_spot": False, "can_withdraw": False},
         trading_enabled=False,
     )
+    if code == "bitunix":
+        base, _ = Asset.objects.get_or_create(symbol="BTC")
+        quote, _ = Asset.objects.get_or_create(symbol="USDT")
+        market, _ = ExchangeMarket.objects.get_or_create(
+            exchange=exchange,
+            symbol="BTC/USDT",
+            market_type="spot",
+            defaults={"base_asset": base, "quote_asset": quote},
+        )
+        watchlist = Watchlist.objects.create(owner=user, name="bitunix fixture")
+        WatchlistItem.objects.create(watchlist=watchlist, market=market)
+        unrelated = ExternalObservation.objects.create(
+            account=account,
+            kind="order",
+            external_id="ETHUSDT:older",
+            payload={"symbol": "ETH/USDT", "observed_open": True},
+        )
     responses, credentials = fixture_for(code)
     adapter = get_adapter(code, credentials=credentials)
     adapter.transport = FixtureTransport(responses)
@@ -40,7 +58,7 @@ def test_five_provider_readonly_inventory_is_deduplicated(code, django_user_mode
                 "external_id", flat=True
             )
         )
-        assert len(first) == 1
+        assert len(first) == (2 if code == "bitunix" else 1)
         assert observe_external_account(account) == "read_only_snapshot"
     assert (
         list(
@@ -51,4 +69,9 @@ def test_five_provider_readonly_inventory_is_deduplicated(code, django_user_mode
         == first
     )
     assert ExternalObservation.objects.filter(account=account, kind="asset").count() == 1
-    assert ExternalObservation.objects.get(account=account, kind="order").payload["observed_open"]
+    assert ExternalObservation.objects.get(
+        account=account, kind="order", external_id="BTC/USDT:s29-1"
+    ).payload["observed_open"]
+    if code == "bitunix":
+        unrelated.refresh_from_db()
+        assert unrelated.payload["observed_open"] is True

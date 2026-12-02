@@ -15,7 +15,9 @@ from .models import HistoricalCandle
 
 BINANCE_KLINES = "https://api.binance.com/api/v3/klines"
 BITUNIX_KLINES = "https://openapi.bitunix.com/api/spot/v1/market/kline/history"
+NOBITEX_KLINES = "https://apiv2.nobitex.ir/market/udf/history"
 BITUNIX_INTERVALS = {"1m": "1", "5m": "5", "15m": "15", "1h": "60", "4h": "240", "1d": "D"}
+NOBITEX_INTERVALS = BITUNIX_INTERVALS
 INTERVAL_MS = {
     "1m": 60_000,
     "5m": 300_000,
@@ -105,6 +107,76 @@ def fetch_bitunix_history(symbol, start, end, *, interval="1h", limit=300, trans
                 low_price=low,
                 close_price=closing,
                 volume=_decimal(item.get("volume", 0)),
+            )
+        )
+    HistoricalCandle.objects.bulk_create(
+        candles,
+        update_conflicts=True,
+        update_fields=(
+            "close_time",
+            "open_price",
+            "high_price",
+            "low_price",
+            "close_price",
+            "volume",
+        ),
+        unique_fields=("provider", "symbol", "interval", "open_time"),
+    )
+    return len(candles)
+
+
+def fetch_nobitex_history(symbol, start, end, *, interval="1h", limit=300, transport=None):
+    """Store bounded OHLC from the traded Nobitex pair, never a Binance proxy."""
+    if interval not in NOBITEX_INTERVALS or start >= end or not 1 <= limit <= 500:
+        raise ValidationError("بازه یا تعداد کندل نوبیتکس معتبر نیست.")
+    transport = transport or PublicJsonTransport()
+    query = urlencode(
+        {
+            "symbol": symbol.replace("/", "").upper(),
+            "resolution": NOBITEX_INTERVALS[interval],
+            "from": int(start.timestamp()),
+            "to": int(end.timestamp()),
+            "countback": limit,
+        }
+    )
+    payload = transport.request("GET", NOBITEX_KLINES + "?" + query, timeout=15)
+    if not isinstance(payload, dict):
+        raise ValidationError("پاسخ کندل نوبیتکس معتبر نیست.")
+    if payload.get("s") == "no_data":
+        return 0
+    keys = ("t", "o", "h", "l", "c", "v")
+    if (
+        payload.get("s") != "ok"
+        or any(not isinstance(payload.get(key), list) for key in keys)
+        or len(payload["t"]) > limit
+        or any(len(payload[key]) != len(payload["t"]) for key in keys)
+    ):
+        raise ValidationError("ساختار کندل نوبیتکس معتبر نیست.")
+    candles = []
+    for timestamp, opening, high, low, closing, volume in zip(
+        *(payload[key] for key in keys), strict=True
+    ):
+        try:
+            observed = datetime.fromtimestamp(int(timestamp), tz=UTC)
+        except (ValueError, TypeError, OSError, OverflowError) as error:
+            raise ValidationError("زمان کندل نوبیتکس معتبر نیست.") from error
+        if observed < start or observed > end:
+            continue
+        opening, high, low, closing, volume = map(_decimal, (opening, high, low, closing, volume))
+        if low <= 0 or not (low <= opening <= high and low <= closing <= high):
+            raise ValidationError("محدوده قیمت کندل نوبیتکس معتبر نیست.")
+        candles.append(
+            HistoricalCandle(
+                provider="nobitex_public",
+                symbol=symbol.upper(),
+                interval=interval,
+                open_time=observed,
+                close_time=observed + timedelta(milliseconds=INTERVAL_MS[interval]),
+                open_price=opening,
+                high_price=high,
+                low_price=low,
+                close_price=closing,
+                volume=volume,
             )
         )
     HistoricalCandle.objects.bulk_create(

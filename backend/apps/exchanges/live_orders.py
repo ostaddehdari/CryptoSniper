@@ -108,7 +108,9 @@ def queue_live_spot_order(owner, account, cleaned):
         account=account,
         market=market,
         request_key=request_key,
-        client_order_id=f"cs-live-{owner.pk}-{request_key.hex[:24]}",
+        # Nobitex documents a 32-character maximum; 28 random hex characters
+        # retain 112 bits of the UUID and keep the provider ID at 31 chars.
+        client_order_id=f"cs-{request_key.hex[:28]}",
         side=cleaned["side"],
         order_type="limit",
         amount=amount,

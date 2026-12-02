@@ -148,6 +148,14 @@ def fixture_for(code):
     return {
         ("GET", "/users/wallets/list"): {"status": "ok", "wallets": [wallet]},
         ("GET", "/v3/orderbook/all"): {"status": "ok", "BTCUSDT": {}},
+        ("GET", "/v2/options"): {
+            "status": "ok",
+            "nobitex": {
+                "amountPrecisions": {"BTCUSDT": "0.000001"},
+                "pricePrecisions": {"BTCUSDT": "0.01"},
+                "minOrders": {"usdt": "11"},
+            },
+        },
         ("POST", "/market/orders/add"): {"status": "ok", "order": data},
         ("POST", "/market/orders/update-status"): {"status": "ok", "order": data},
         ("POST", "/market/orders/status"): {"status": "ok", "order": data},
@@ -163,6 +171,13 @@ def test_provider_read_submit_cancel_and_reconcile_contract_fixture(code):
     adapter.transport = transport
     assert adapter.validate_credentials().safe_for_trading
     assert adapter.fetch_markets()[0].symbol == "BTC/USDT"
+    if code == "nobitex":
+        market = adapter.fetch_markets()[0]
+        assert (market.amount_step, market.price_step, market.min_notional) == (
+            Decimal("0.000001"),
+            Decimal("0.01"),
+            Decimal("11"),
+        )
     assert adapter.fetch_balance()[0].total == Decimal("1000")
     intent = {
         "client_order_id": "s29-client",

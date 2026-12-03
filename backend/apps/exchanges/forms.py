@@ -25,8 +25,15 @@ class ExchangeConnectionForm(forms.Form):
         choices=UserExchangeAccount.Environment.choices,
         widget=forms.Select(attrs={"class": "input"}),
     )
+    nobitex_auth_method = forms.ChoiceField(
+        label="روش نوبیتکس (برای سایر صرافی‌ها بی‌اثر)",
+        choices=(("api_key", "API Key + کلید خصوصی"), ("token", "توکن حساب قدیمی")),
+        initial="api_key",
+        required=False,
+        widget=forms.Select(attrs={"class": "input"}),
+    )
     api_key = forms.CharField(
-        label="API Key",
+        label="API Key عمومی یا Token",
         required=False,
         strip=True,
         widget=forms.PasswordInput(
@@ -34,9 +41,10 @@ class ExchangeConnectionForm(forms.Form):
         ),
     )
     api_secret = forms.CharField(
-        label="API Secret",
+        label="API Secret / کلید خصوصی نوبیتکس",
         required=False,
         strip=True,
+        help_text="برای API Key نوبیتکس، کلید خصوصیِ نمایش‌داده‌شده هنگام ساخت کلید را وارد کنید.",
         widget=forms.PasswordInput(
             attrs={"class": "input", "autocomplete": "new-password", "spellcheck": "false"}
         ),
@@ -83,12 +91,22 @@ class ExchangeConnectionForm(forms.Form):
             self.add_error("environment", "این Adapter هنوز Sandbox تأییدشده ندارد.")
         elif not cleaned.get("api_key"):
             self.add_error("api_key", "API Key یا Token برای صرافی واقعی لازم است.")
+        elif (
+            exchange.adapter_code == "nobitex"
+            and (cleaned.get("nobitex_auth_method") or "api_key") == "api_key"
+            and not cleaned.get("api_secret")
+        ):
+            self.add_error(
+                "api_secret", "کلید خصوصی برای API Key نوبیتکس لازم است؛ Token روش جداگانه‌ای است."
+            )
         elif exchange.adapter_code != "nobitex" and not cleaned.get("api_secret"):
             self.add_error("api_secret", "API Secret برای این صرافی لازم است.")
         elif exchange.adapter_code == "weex" and not cleaned.get("passphrase"):
             self.add_error("passphrase", "Passphrase برای WEEX لازم است.")
         elif not cleaned.get("no_withdrawal_confirmed"):
             self.add_error("no_withdrawal_confirmed", "کلید واقعی نباید مجوز برداشت داشته باشد.")
+        if exchange.adapter_code == "nobitex" and cleaned.get("nobitex_auth_method") == "token":
+            cleaned["api_secret"] = ""
         label = cleaned.get("label", "").strip()
         if (
             exchange
@@ -111,6 +129,11 @@ class ExchangeConnectionForm(forms.Form):
             {
                 "api_key": self.cleaned_data.get("api_key", ""),
                 "api_secret": self.cleaned_data.get("api_secret", ""),
+                "auth_method": (
+                    self.cleaned_data.get("nobitex_auth_method") or "api_key"
+                    if self.cleaned_data["exchange"].adapter_code == "nobitex"
+                    else ""
+                ),
                 "passphrase": self.cleaned_data.get("passphrase", ""),
                 "no_withdrawal_confirmed": (
                     "true" if self.cleaned_data.get("no_withdrawal_confirmed") else ""
@@ -121,6 +144,67 @@ class ExchangeConnectionForm(forms.Form):
             },
         )
         account.save()
+        return account
+
+
+class NobitexCredentialReplacementForm(forms.Form):
+    auth_method = forms.ChoiceField(
+        label="روش احراز هویت",
+        choices=(("api_key", "API Key + کلید خصوصی"), ("token", "توکن حساب قدیمی")),
+        initial="api_key",
+        widget=forms.Select(attrs={"class": "input"}),
+    )
+    api_key = forms.CharField(
+        label="API Key عمومی یا Token",
+        widget=forms.PasswordInput(attrs={"class": "input", "autocomplete": "new-password"}),
+    )
+    api_secret = forms.CharField(
+        label="کلید خصوصی API Key",
+        required=False,
+        widget=forms.PasswordInput(attrs={"class": "input", "autocomplete": "new-password"}),
+    )
+    no_withdrawal_confirmed = forms.BooleanField(label="تأیید می‌کنم مجوز برداشت این کلید خاموش است")
+    ip_restricted_confirmed = forms.BooleanField(
+        label="این کلید به IP سرور محدود شده است", required=False
+    )
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("auth_method") == "api_key" and not cleaned.get("api_secret"):
+            self.add_error("api_secret", "کلید خصوصی برای API Key لازم است.")
+        if cleaned.get("auth_method") == "token":
+            cleaned["api_secret"] = ""
+        return cleaned
+
+    def replace(self, account):
+        if account.exchange.adapter_code != "nobitex" or account.status == account.Status.DISABLED:
+            raise ValidationError("این اتصال برای جایگزینی کلید در دسترس نیست.")
+        set_account_credentials(
+            account,
+            {
+                "api_key": self.cleaned_data["api_key"],
+                "api_secret": self.cleaned_data.get("api_secret", ""),
+                "auth_method": self.cleaned_data["auth_method"],
+                "no_withdrawal_confirmed": "true",
+                "ip_restricted_confirmed": (
+                    "true" if self.cleaned_data.get("ip_restricted_confirmed") else ""
+                ),
+            },
+        )
+        account.status = account.Status.PENDING
+        account.trading_enabled = False
+        account.permissions = {}
+        account.save(
+            update_fields=(
+                "credentials_encrypted",
+                "credential_hint",
+                "credential_key_version",
+                "status",
+                "trading_enabled",
+                "permissions",
+                "updated_at",
+            )
+        )
         return account
 
 

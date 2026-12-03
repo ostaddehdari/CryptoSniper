@@ -169,7 +169,13 @@ def test_provider_read_submit_cancel_and_reconcile_contract_fixture(code):
     transport = FixtureTransport(responses)
     adapter = get_adapter(code, credentials=credentials)
     adapter.transport = transport
-    assert adapter.validate_credentials().safe_for_trading
+    permissions = adapter.validate_credentials()
+    if code == "nobitex":
+        # A wallet read does not prove Spot access or the absence of withdrawal rights.
+        assert permissions.can_read and not permissions.safe_for_trading
+        assert permissions.can_withdraw is None
+    else:
+        assert permissions.safe_for_trading
     assert adapter.fetch_markets()[0].symbol == "BTC/USDT"
     if code == "nobitex":
         market = adapter.fetch_markets()[0]

@@ -149,6 +149,7 @@ def test_nobitex_account_insert_with_required_legacy_error_message(
             "label": "حساب آزمایشی طرح قدیمی",
             "environment": "live",
             "api_key": "synthetic-nobitex-token",
+            "nobitex_auth_method": "token",
             "no_withdrawal_confirmed": "on",
         },
     )
@@ -158,6 +159,60 @@ def test_nobitex_account_insert_with_required_legacy_error_message(
     assert account.trading_enabled is False
     assert "synthetic-nobitex-token" not in account.credentials_encrypted
     assert queued == [([account.pk], "maintenance")]
+
+
+@pytest.mark.django_db
+def test_nobitex_api_key_form_requires_private_key_and_replacement_is_owner_scoped(
+    client, django_user_model, monkeypatch
+):
+    from apps.exchanges.security import get_account_credentials
+
+    owner = django_user_model.objects.create_user(
+        username="nobitex-replace-owner", password="safe-pass"
+    )
+    stranger = django_user_model.objects.create_user(username="nobitex-replace-stranger")
+    exchange = Exchange.objects.get(code="nobitex")
+    client.force_login(owner)
+    add = reverse("exchange-account-add")
+    payload = {
+        "exchange": exchange.pk,
+        "label": "اصلی",
+        "environment": "live",
+        "api_key": "public-key",
+        "nobitex_auth_method": "api_key",
+        "no_withdrawal_confirmed": "on",
+    }
+    response = client.post(add, payload)
+    assert response.status_code == 200 and "کلید خصوصی" in response.content.decode()
+    assert not UserExchangeAccount.objects.filter(owner=owner, exchange=exchange).exists()
+    payload.update(api_secret="private-key")
+    queued = []
+    monkeypatch.setattr(
+        "apps.exchanges.views.sync_exchange_account.apply_async",
+        lambda args, queue: queued.append((args, queue)),
+    )
+    assert client.post(add, payload).status_code == 302
+    account = UserExchangeAccount.objects.get(owner=owner, exchange=exchange)
+    replace = reverse("exchange-account-replace-credentials", args=[account.pk])
+    replacement = {
+        "auth_method": "api_key",
+        "api_key": "new-public",
+        "api_secret": "new-private",
+        "no_withdrawal_confirmed": "on",
+    }
+    assert client.post(replace, replacement, HTTP_ACCEPT="text/html").status_code == 302
+    assert get_account_credentials(account)["api_key"] == "public-key"
+    assert client.post(reverse("security-step-up"), {"password": "safe-pass"}).status_code == 302
+    assert client.post(replace, replacement, HTTP_ACCEPT="text/html").status_code == 302
+    account.refresh_from_db()
+    assert get_account_credentials(account)["api_secret"] == "new-private"
+    assert account.trading_enabled is False and account.status == "pending"
+    assert len(queued) == 2
+    client.force_login(stranger)
+    assert client.post(replace, replacement, HTTP_ACCEPT="text/html").status_code == 302
+    # Step-up is checked before account ownership, and never modifies another user's key.
+    account.refresh_from_db()
+    assert get_account_credentials(account)["api_key"] == "new-public"
 
 
 @pytest.mark.django_db

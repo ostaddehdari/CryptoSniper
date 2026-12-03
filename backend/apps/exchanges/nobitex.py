@@ -1,7 +1,12 @@
-"""Nobitex Spot adapter using the official token-authenticated API."""
+"""Nobitex Spot adapter with token or Ed25519 API-key authentication."""
 
+import base64
+import binascii
 import json
 from decimal import Decimal
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from .adapters import (
     AuthenticationError,
@@ -18,35 +23,82 @@ from .adapters import (
 from .spot_base import SpotAdapterBase, canonical_symbol, decimal, observed_at, provider_symbol
 
 
+class NobitexPrivateKeyRequired(AuthenticationError):
+    code = "nobitex_private_key_required"
+
+
+class NobitexKeyPairInvalid(AuthenticationError):
+    code = "nobitex_key_pair_invalid"
+
+
 @register_adapter
 class NobitexAdapter(SpotAdapterBase):
     code = "nobitex"
     base_url = "https://apiv2.nobitex.ir"
     sandbox_url = "https://testnetapiv2.nobitex.ir"
 
-    def _token(self):
-        token = self.credentials.get("api_key", "")
-        if not token:
-            raise AuthenticationError("Token نوبیتکس لازم است.")
-        return token
+    def _auth_headers(self, method, full_path, body):
+        key = self.credentials.get("api_key", "")
+        secret = self.credentials.get("api_secret", "")
+        mode = self.credentials.get("auth_method") or ("api_key" if secret else "token")
+        if not key or mode not in {"token", "api_key"}:
+            raise AuthenticationError("اطلاعات احراز هویت نوبیتکس کامل نیست.")
+        if mode == "token":
+            # Older records may have saved an Ed25519 public key as a token.
+            if not self.credentials.get("auth_method"):
+                try:
+                    self._decode_key(key)
+                except NobitexKeyPairInvalid:
+                    pass
+                else:
+                    raise NobitexPrivateKeyRequired("کلید خصوصی API Key نوبیتکس لازم است.")
+            return {"Authorization": "Token " + key}
+        if not secret:
+            raise NobitexPrivateKeyRequired("کلید خصوصی API Key نوبیتکس لازم است.")
+        private_key = Ed25519PrivateKey.from_private_bytes(self._decode_key(secret))
+        public = self._decode_key(key)
+        if private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw) != public:
+            raise NobitexKeyPairInvalid("کلید عمومی و خصوصی نوبیتکس با هم سازگار نیستند.")
+        raw_clock = int(self.clock())
+        timestamp = str(raw_clock // 1000 if raw_clock > 10_000_000_000 else raw_clock)
+        message = (timestamp + method.upper() + full_path + (body or "")).encode()
+        signature = base64.urlsafe_b64encode(private_key.sign(message)).decode("ascii")
+        return {
+            "Nobitex-Key": key,
+            "Nobitex-Timestamp": timestamp,
+            "Nobitex-Signature": signature,
+        }
+
+    @staticmethod
+    def _decode_key(value):
+        try:
+            raw = base64.b64decode(
+                value.encode("ascii") + b"=" * (-len(value) % 4), altchars=b"-_", validate=True
+            )
+        except (UnicodeEncodeError, binascii.Error, ValueError) as error:
+            raise NobitexKeyPairInvalid("فرمت جفت کلید API نوبیتکس معتبر نیست.") from error
+        if len(raw) != 32:
+            raise NobitexKeyPairInvalid("فرمت جفت کلید API نوبیتکس معتبر نیست.")
+        return raw
 
     def _request(self, method, path, params=None, signed=False):
         headers = {"Accept": "application/json", "User-Agent": "CryptoSniper/0.21"}
         body = None
         query = ""
-        if signed:
-            headers["Authorization"] = "Token " + self._token()
         if method in {"GET", "DELETE"}:
             query = self._query(params)
         elif params is not None:
             headers["Content-Type"] = "application/json"
             body = json.dumps(params, separators=(",", ":"))
+        full_path = path + (("?" + query) if query else "")
+        if signed:
+            headers.update(self._auth_headers(method, full_path, body))
         if self.environment not in {"sandbox", "paper", "live"}:
             raise UnsupportedOperationError("محیط نوبیتکس نامعتبر است؛ درخواست خارجی ارسال نشد.")
         base = self.sandbox_url if self.environment == "sandbox" else self.base_url
         payload = self.transport.request(
             method,
-            base + path + (("?" + query) if query else ""),
+            base + full_path,
             headers=headers,
             body=body,
             timeout=10,
@@ -59,20 +111,16 @@ class NobitexAdapter(SpotAdapterBase):
         payload = self._request("GET", "/users/wallets/list", signed=True)
         if not isinstance(payload.get("wallets"), list):
             raise InvalidProviderResponse("nobitex_invalid_wallets")
-        sandbox = self.environment == "sandbox"
-        no_withdrawal = sandbox or self.credentials.get("no_withdrawal_confirmed") == "true"
         return PermissionReport(
             can_read=True,
-            can_trade_spot=True,
+            # Wallet access proves READ only; the API does not expose a trusted
+            # withdrawal/Spot permission report for this connection.
+            can_trade_spot=False,
             can_trade_margin=False,
-            can_withdraw=False if no_withdrawal else None,
-            ip_restricted=self.credentials.get("ip_restricted_confirmed") == "true",
+            can_withdraw=None,
+            ip_restricted=None,
             account_reference=str(payload.get("profile", "nobitex")),
-            notes=(
-                "Live write تا اثبات کلید بدون برداشت مسدود است."
-                if not no_withdrawal
-                else "محیط رسمی آزمایشی Nobitex؛ سرمایه واقعی استفاده نمی‌شود.",
-            ),
+            notes=("nobitex_permissions_unverified",),
         )
 
     def fetch_balance(self):

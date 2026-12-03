@@ -58,6 +58,7 @@ class CredentialVault:
         allowed = {
             "api_key",
             "api_secret",
+            "auth_method",
             "passphrase",
             "no_withdrawal_confirmed",
             "ip_restricted_confirmed",
@@ -69,8 +70,18 @@ class CredentialVault:
             for key, value in credentials.items()
             if value is not None and str(value).strip()
         }
+        if account.exchange.adapter_code == "nobitex":
+            mode = normalized.get(
+                "auth_method", "api_key" if normalized.get("api_secret") else "token"
+            )
+            if mode not in {"api_key", "token"} or (mode == "token" and "api_secret" in normalized):
+                raise ValidationError("روش احراز هویت نوبیتکس معتبر نیست.")
+        elif "auth_method" in normalized:
+            raise ValidationError("روش احراز هویت این صرافی معتبر نیست.")
         required = (
-            {"api_key"}
+            {"api_key", "api_secret"}
+            if account.exchange.adapter_code == "nobitex" and mode == "api_key"
+            else {"api_key"}
             if account.exchange.adapter_code == "nobitex"
             else {"api_key", "api_secret", "passphrase"}
             if account.exchange.adapter_code == "weex"

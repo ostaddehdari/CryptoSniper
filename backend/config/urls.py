@@ -247,6 +247,11 @@ urlpatterns = [
         name="exchange-account-rotate",
     ),
     path(
+        "exchanges/<int:pk>/replace-credentials/",
+        exchange_views.replace_nobitex_credentials,
+        name="exchange-account-replace-credentials",
+    ),
+    path(
         "exchanges/<int:pk>/revoke/",
         exchange_views.revoke_exchange_account,
         name="exchange-account-revoke",

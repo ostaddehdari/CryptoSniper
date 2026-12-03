@@ -12,7 +12,7 @@ from kombu.exceptions import OperationalError
 from apps.accounts.audit import record_audit
 from apps.accounts.security import session_api_required, step_up_required
 
-from .forms import ExchangeConnectionForm, LiveSpotOrderForm
+from .forms import ExchangeConnectionForm, LiveSpotOrderForm, NobitexCredentialReplacementForm
 from .live_orders import queue_live_spot_order
 from .models import Exchange, LiveSpotOrder, UserExchangeAccount
 from .security import revoke_account_credentials, rotate_account_credentials
@@ -100,6 +100,12 @@ def exchange_account_detail(request, pk):
         "unsafe_permissions": "مجوز برداشت فعال است؛ کلید بدون برداشت بسازید.",
         "invalid_provider_response": "پاسخ صرافی معتبر نبود؛ دسترسی API را بررسی کنید.",
         "credential_unavailable": "کلید قابل خواندن نیست؛ رمزنگاری سرور را بررسی کنید.",
+        "nobitex_private_key_required": (
+            "این API Key بدون کلید خصوصی ذخیره شده است؛ کلید را در همین صفحه جایگزین کنید."
+        ),
+        "nobitex_key_pair_invalid": (
+            "فرمت یا جفت کلید عمومی و خصوصی نوبیتکس معتبر نیست؛ اطلاعات را دوباره وارد کنید."
+        ),
         "adapter_error": "ارتباط با صرافی کامل نشد؛ بعداً دوباره همگام‌سازی کنید.",
     }
     return render(
@@ -118,9 +124,44 @@ def exchange_account_detail(request, pk):
             "live_enabled": settings.LIVE_TRADING_ENABLED,
             "live_order_form": LiveSpotOrderForm(request.user, account),
             "live_orders": LiveSpotOrder.objects.filter(owner=request.user, account=account)[:20],
+            "replacement_form": NobitexCredentialReplacementForm()
+            if account.exchange.adapter_code == "nobitex" and account.status != "disabled"
+            else None,
             "nav": "exchanges",
         },
     )
+
+
+@login_required
+@require_POST
+@step_up_required
+def replace_nobitex_credentials(request, pk):
+    account = _owned_account(request.user, pk)
+    form = NobitexCredentialReplacementForm(request.POST)
+    if not form.is_valid():
+        messages.error(
+            request,
+            "؛ ".join(str(item) for values in form.errors.values() for item in values),
+        )
+        return redirect("exchange-account-detail", pk=pk)
+    try:
+        with transaction.atomic():
+            form.replace(account)
+            record_audit(
+                "exchange_account.credentials_replaced",
+                request=request,
+                user=request.user,
+                metadata={"account_id": account.pk, "exchange": account.exchange.code},
+            )
+    except (ValidationError, IntegrityError):
+        messages.error(request, "جایگزینی کلید انجام نشد؛ وضعیت اتصال را بررسی کنید.")
+        return redirect("exchange-account-detail", pk=pk)
+    try:
+        sync_exchange_account.apply_async(args=[account.pk], queue="maintenance")
+        messages.success(request, "کلید جایگزین شد و بررسی اتصال در صف قرار گرفت.")
+    except OperationalError:
+        messages.warning(request, "کلید جایگزین شد؛ صف در دسترس نیست. همگام‌سازی را دوباره بزنید.")
+    return redirect("exchange-account-detail", pk=pk)
 
 
 @login_required

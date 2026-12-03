@@ -2,6 +2,7 @@
 
 import json
 from datetime import timedelta
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from apps.core.security import validate_public_https_url
@@ -102,6 +103,47 @@ def test_rotation_redacts_permissions_and_revocation_stops_execution(client, dja
     account.refresh_from_db()
     assert account.status == "disabled" and not account.credentials_encrypted
     assert account.permissions == {}
+
+
+@pytest.mark.django_db
+def test_html_revoke_redirects_to_password_then_back_to_account(client, django_user_model):
+    from test_trading_stage08 import paper_account
+
+    owner = django_user_model.objects.create_user(username="revoke-html", password="safe-pass")
+    account, _ = paper_account(owner)
+    detail = reverse("exchange-account-detail", args=[account.pk])
+    revoke = reverse("exchange-account-revoke", args=[account.pk])
+    client.force_login(owner)
+    blocked = client.post(revoke, {"return_to": detail}, HTTP_ACCEPT="text/html")
+    assert blocked.status_code == 302
+    assert parse_qs(urlsplit(blocked.url).query)["next"] == [detail]
+    account.refresh_from_db()
+    assert account.credentials_encrypted and account.status != "disabled"
+    verified = client.post(blocked.url, {"password": "safe-pass", "next": detail})
+    assert verified.status_code == 302 and verified.url == detail
+    assert client.post(revoke, HTTP_ACCEPT="text/html").status_code == 302
+    account.refresh_from_db()
+    assert account.status == "disabled" and not account.credentials_encrypted
+
+
+@pytest.mark.django_db
+def test_step_up_return_url_cannot_leave_site(client, django_user_model):
+    from test_trading_stage08 import paper_account
+
+    owner = django_user_model.objects.create_user(username="return-html", password="safe-pass")
+    account, _ = paper_account(owner)
+    client.force_login(owner)
+    response = client.post(
+        reverse("exchange-account-revoke", args=[account.pk]),
+        {"return_to": "//evil.example"},
+        HTTP_ACCEPT="text/html",
+    )
+    assert response.url == reverse("security-step-up")
+    response = client.post(
+        reverse("security-step-up") + "?next=//evil.example",
+        {"password": "safe-pass", "next": "//evil.example"},
+    )
+    assert response.status_code == 302 and response.url == reverse("sessions")
 
 
 @pytest.mark.django_db

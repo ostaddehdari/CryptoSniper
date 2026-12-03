@@ -2,7 +2,7 @@
 <section class="s24-page">
   <div class="s24-section-head">
     <div><h1>{{ account.label }}</h1><p>{{ account.exchange.name }} · {{ account.get_environment_display }} · {{ account.credential_hint }}</p></div>
-    <div class="s24-actions"><a class="s24-button" href="{% url 'security-step-up' %}">تأیید عملیات حساس</a><a class="s24-button" href="{% url 'exchange-center' %}">همه اتصال‌ها</a></div>
+    <div class="s24-actions"><a class="s24-button" href="{% url 'security-step-up' %}?next={% url 'exchange-account-detail' account.pk %}">تأیید عملیات حساس</a><a class="s24-button" href="{% url 'exchange-center' %}">همه اتصال‌ها</a></div>
   </div>
   {% if messages %}{% for message in messages %}<div class="s24-panel s24-notice">{{ message }}</div>{% endfor %}{% endif %}
   {% if connection_error_label %}<div class="s24-panel s24-notice" role="alert">{{ connection_error_label }}</div>{% endif %}
@@ -12,12 +12,24 @@
     <div class="s24-actions">
       {% if account.status != 'disabled' %}
       <form method="post" action="{% url 'exchange-account-sync' account.pk %}">{% csrf_token %}<button class="s24-button primary" type="submit">↻ همگام‌سازی واقعی</button></form>
-      <form method="post" action="{% url 'exchange-account-rotate' account.pk %}">{% csrf_token %}<button class="s24-button" type="submit">گردش رمزنگاری</button></form>
+      <form method="post" action="{% url 'exchange-account-rotate' account.pk %}">{% csrf_token %}<input type="hidden" name="return_to" value="{% url 'exchange-account-detail' account.pk %}"><button class="s24-button" type="submit">گردش رمزنگاری</button></form>
       <form method="post" action="{% url 'exchange-account-disable' account.pk %}">{% csrf_token %}<button class="s24-button" type="submit">غیرفعال‌کردن</button></form>
-      <form method="post" action="{% url 'exchange-account-revoke' account.pk %}">{% csrf_token %}<button class="s24-button" style="color:#d54848" type="submit">حذف قطعی کلید</button></form>
+      <form method="post" action="{% url 'exchange-account-revoke' account.pk %}">{% csrf_token %}<input type="hidden" name="return_to" value="{% url 'exchange-account-detail' account.pk %}"><button class="s24-button" style="color:#d54848" type="submit">حذف قطعی کلید</button></form>
       {% endif %}
     </div>
   </div>
+
+  {% if replacement_form %}
+  <div class="s24-panel">
+    <div class="s24-panel-head"><strong>اصلاح اطلاعات اتصال نوبیتکس</strong><span class="s24-status">API KEY</span></div>
+    <p class="s24-muted">اگر از خدمات API نوبیتکس کلید ساخته‌اید، هر دو مقدار API Key و کلید خصوصی آن را وارد کنید. برای توکن قدیمی، روش Token را انتخاب کنید. مجوز برداشت باید خاموش باشد. این کار هیچ معامله‌ای ثبت نمی‌کند.</p>
+    <form method="post" action="{% url 'exchange-account-replace-credentials' account.pk %}" class="s24-trade-form" autocomplete="off">{% csrf_token %}
+      <input type="hidden" name="return_to" value="{% url 'exchange-account-detail' account.pk %}">
+      {{ replacement_form.as_p }}
+      <button class="s24-button primary" type="submit">جایگزینی کلید و بررسی دوباره</button>
+    </form>
+  </div>
+  {% endif %}
 
   <div class="s24-grid s24-trades-focus">
     <article class="s24-panel">

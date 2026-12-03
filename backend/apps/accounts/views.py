@@ -28,6 +28,7 @@ from .security import (
     login_attempts,
     mark_step_up,
     record_login_failure,
+    safe_step_up_return_path,
     second_factor_status,
     session_api_required,
 )
@@ -320,16 +321,19 @@ def audit_events(request):
 @never_cache
 @require_http_methods(["GET", "POST"])
 def security_step_up(request):
+    next_path = safe_step_up_return_path(
+        request.POST.get("next", "") if request.method == "POST" else request.GET.get("next", "")
+    )
     if request.method == "POST":
         if request.user.check_password(request.POST.get("password", "")):
             mark_step_up(request)
             record_audit("auth.step_up_succeeded", request=request, user=request.user)
             messages.success(request, "هویت برای عملیات حساس تا ۱۰ دقیقه تأیید شد.")
-            return redirect("sessions")
+            return redirect(next_path or "sessions")
         record_audit("auth.step_up_failed", request=request, user=request.user)
         messages.error(request, "رمز عبور صحیح نیست.")
     return render(
         request,
         "accounts/security_step_up.html",
-        {"nav": "settings", "second_factor": second_factor_status()},
+        {"nav": "settings", "second_factor": second_factor_status(), "next_path": next_path},
     )

@@ -1,11 +1,15 @@
+import base64
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from apps.exchanges.adapters import get_adapter
 from apps.exchanges.bitunix import BitunixAdapter
 from apps.exchanges.lbank import LbankAdapter
-from apps.exchanges.nobitex import NobitexAdapter
+from apps.exchanges.nobitex import NobitexAdapter, NobitexKeyPairInvalid, NobitexPrivateKeyRequired
 from apps.exchanges.spot_v3 import OurbitAdapter, WeexAdapter
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 
 class FakeTransport:
@@ -109,9 +113,63 @@ def test_nobitex_reads_wallets_and_uses_token_without_secret():
     adapter = NobitexAdapter(
         {"api_key": "token", "no_withdrawal_confirmed": "true"}, transport=transport
     )
-    assert adapter.validate_credentials().safe_for_trading
+    report = adapter.validate_credentials()
+    assert report.can_read and not report.safe_for_trading and report.can_withdraw is None
     assert adapter.fetch_balance()[0].total == Decimal("20")
     assert transport.calls[0][2]["Authorization"] == "Token token"
+
+
+def test_nobitex_api_key_signs_exact_get_query_and_post_body():
+    private = Ed25519PrivateKey.from_private_bytes(b"a" * 32)
+    public = base64.urlsafe_b64encode(
+        private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    ).decode()
+    secret = base64.urlsafe_b64encode(b"a" * 32).decode()
+    transport = FakeTransport(
+        {
+            "/users/wallets/list": {"status": "ok", "wallets": []},
+            "/market/orders/status": {"status": "ok"},
+        }
+    )
+    adapter = NobitexAdapter(
+        {"auth_method": "api_key", "api_key": public, "api_secret": secret},
+        transport=transport,
+        clock=lambda: 1700000000000,
+    )
+    assert adapter.validate_credentials().can_read
+    adapter._request("POST", "/market/orders/status", {"id": 123}, signed=True)
+    adapter._request("GET", "/users/wallets/list", {"page": "1 2"}, signed=True)
+    for method, url, headers, body, _ in transport.calls:
+        assert headers["Nobitex-Key"] == public
+        assert headers["Nobitex-Timestamp"] == "1700000000"
+        assert "Authorization" not in headers and secret not in str((url, headers, body))
+        signed = (
+            headers["Nobitex-Timestamp"]
+            + method
+            + urlsplit(url).path
+            + ("?" + urlsplit(url).query if urlsplit(url).query else "")
+            + (body or "")
+        )
+        private.public_key().verify(
+            base64.urlsafe_b64decode(headers["Nobitex-Signature"]), signed.encode()
+        )
+
+
+def test_nobitex_incomplete_or_mismatched_key_is_rejected_before_network():
+    private = Ed25519PrivateKey.from_private_bytes(b"a" * 32)
+    public = base64.urlsafe_b64encode(
+        private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    ).decode()
+    other_private = base64.urlsafe_b64encode(b"b" * 32).decode()
+    transport = FakeTransport({"/users/wallets/list": {"status": "ok", "wallets": []}})
+    with pytest.raises(NobitexPrivateKeyRequired):
+        NobitexAdapter({"api_key": public}, transport=transport).validate_credentials()
+    with pytest.raises(NobitexKeyPairInvalid):
+        NobitexAdapter(
+            {"auth_method": "api_key", "api_key": public, "api_secret": other_private},
+            transport=transport,
+        ).validate_credentials()
+    assert transport.calls == []
 
 
 def test_lbank_hmac_headers_and_account_permissions():

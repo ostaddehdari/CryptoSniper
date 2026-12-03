@@ -90,6 +90,12 @@ class NobitexAdapter(SpotAdapterBase):
 
     def fetch_markets(self):
         payload = self._request("GET", "/v3/orderbook/all")
+        options = self._request("GET", "/v2/options").get("nobitex")
+        if not isinstance(options, dict) or not all(
+            isinstance(options.get(key), dict)
+            for key in ("amountPrecisions", "pricePrecisions", "minOrders")
+        ):
+            raise InvalidProviderResponse("nobitex_invalid_market_options")
         markets = []
         for raw_symbol, item in payload.items():
             if raw_symbol == "status" or not isinstance(item, dict):
@@ -99,17 +105,27 @@ class NobitexAdapter(SpotAdapterBase):
             except InvalidProviderResponse:
                 continue
             base, quote = symbol.split("/", 1)
+            amount_step = options["amountPrecisions"].get(raw_symbol.upper())
+            price_step = options["pricePrecisions"].get(raw_symbol.upper())
+            min_notional = options["minOrders"].get(
+                "rls" if quote in {"IRT", "RLS"} else quote.lower()
+            )
             markets.append(
                 Market(
                     symbol=symbol,
                     base_asset=base,
                     quote_asset=quote,
                     market_type="spot",
+                    amount_step=decimal(amount_step) if amount_step is not None else None,
+                    price_step=decimal(price_step) if price_step is not None else None,
+                    min_notional=decimal(min_notional) if min_notional is not None else None,
                     max_leverage=Decimal("1"),
                     active=True,
                     metadata={
                         "provider_symbol": raw_symbol,
-                        "precision_status": "not_reported_by_orderbook",
+                        "precision_status": "options_verified"
+                        if amount_step is not None and price_step is not None
+                        else "not_reported_by_options",
                     },
                 )
             )

@@ -5,7 +5,14 @@ import json
 import secrets
 from decimal import Decimal
 
-from .adapters import InvalidProviderResponse, Market, PermissionReport, Ticker, register_adapter
+from .adapters import (
+    InvalidProviderResponse,
+    Market,
+    PermissionReport,
+    Ticker,
+    UnsupportedOperationError,
+    register_adapter,
+)
 from .spot_base import SpotAdapterBase, canonical_symbol, decimal, observed_at, provider_symbol
 
 
@@ -170,10 +177,15 @@ class BitunixAdapter(SpotAdapterBase):
         return self._bitunix_order(payload, intent)
 
     def cancel_order(self, order_id):
+        existing = self.fetch_order(order_id)
         self._request(
             "POST",
             "/api/spot/v1/order/cancel",
-            {"orderIdList": [{"orderId": str(order_id)}]},
+            {
+                "orderIdList": [
+                    {"orderId": str(order_id), "symbol": provider_symbol(existing.symbol)}
+                ]
+            },
             signed=True,
         )
         return self.fetch_order(order_id)
@@ -185,8 +197,15 @@ class BitunixAdapter(SpotAdapterBase):
             )
         )
 
-    def fetch_open_orders(self):
-        payload = self._request("POST", "/api/spot/v1/order/pending/list", {}, signed=True)
+    def fetch_open_orders(self, symbol=None):
+        if not symbol:
+            raise UnsupportedOperationError("Bitunix برای سفارش‌های باز به بازار مشخص نیاز دارد.")
+        payload = self._request(
+            "POST",
+            "/api/spot/v1/order/pending/list",
+            {"symbol": provider_symbol(symbol)},
+            signed=True,
+        )
         rows = payload if isinstance(payload, list) else payload.get("data", [])
         return [self._bitunix_order(item) for item in rows]
 

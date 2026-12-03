@@ -10,7 +10,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import models, transaction
 from django.utils import timezone
 
 from apps.accounts.audit import record_audit
@@ -29,12 +29,17 @@ def _rows(payload, required):
     return payload
 
 
-def _mark_missing_open_orders(account, observed_ids):
+def _mark_missing_open_orders(account, observed_ids, *, scanned_symbols=None):
     """An absent open order is unknown, not proof of a fill or cancellation."""
     stale = ExternalObservation.objects.filter(account=account, kind="order")
     if observed_ids:
         stale = stale.exclude(external_id__in=observed_ids)
     for item in stale.iterator(chunk_size=200):
+        if (
+            scanned_symbols is not None
+            and str(item.payload.get("symbol", "")).replace("/", "").upper() not in scanned_symbols
+        ):
+            continue
         if item.payload.get("observed_open") is False:
             continue
         item.payload = {**item.payload, "observed_open": False}
@@ -292,8 +297,31 @@ def observe_external_account(account):
         raise ValidationError("مجوز امن خواندن تأیید نشد.")
     balances = adapter.fetch_balance()
     orders_supported = True
+    scanned_symbols = None
     try:
-        orders = list(adapter.fetch_open_orders())[:200]
+        if account.exchange.adapter_code == "bitunix":
+            # Bitunix requires a symbol for pending/list. Scan only owned watchlist
+            # markets and assets actually held; do not claim other pairs are empty.
+            held = [row.asset.upper() for row in balances if row.total > 0]
+            scanned_symbols = set(
+                account.exchange.markets.filter(market_type="spot", active=True)
+                .filter(
+                    models.Q(watchlist_items__watchlist__owner=account.owner)
+                    | models.Q(base_asset__symbol__in=held, quote_asset__symbol="USDT")
+                )
+                .values_list("symbol", flat=True)
+                .distinct()[:8]
+            )
+            if not scanned_symbols:
+                raise UnsupportedOperationError("no_scanned_bitunix_market")
+            orders = []
+            for symbol in sorted(scanned_symbols):
+                orders.extend(adapter.fetch_open_orders(symbol))
+                if len(orders) > 200:
+                    raise ValidationError("فهرست سفارش‌های باز از سقف خواندن بیشتر است.")
+            scanned_symbols = {symbol.replace("/", "").upper() for symbol in scanned_symbols}
+        else:
+            orders = list(adapter.fetch_open_orders())[:200]
     except UnsupportedOperationError:
         orders = []
         orders_supported = False
@@ -337,7 +365,7 @@ def observe_external_account(account):
             observation = _save_generic(account, "order", _order_payload(order))
             observed_order_ids.add(observation.external_id)
         if orders_supported:
-            _mark_missing_open_orders(account, observed_order_ids)
+            _mark_missing_open_orders(account, observed_order_ids, scanned_symbols=scanned_symbols)
         for row in history:
             _save_generic(account, "history", _history_payload(row))
         AccountControl.objects.update_or_create(

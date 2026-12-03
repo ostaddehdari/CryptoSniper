@@ -20,10 +20,13 @@ class ExternalTradePolicyForm(forms.Form):
     tp1 = forms.DecimalField(label="TP1", max_digits=32, decimal_places=16)
     tp2 = forms.DecimalField(label="TP2", max_digits=32, decimal_places=16, required=False)
     tp3 = forms.DecimalField(label="TP3", max_digits=32, decimal_places=16, required=False)
+    tp4 = forms.DecimalField(label="TP4", max_digits=32, decimal_places=16, required=False)
     trailing_sl_enabled = forms.BooleanField(label="Trailing SL", required=False, initial=True)
     trailing_enabled = forms.BooleanField(label="Trailing", required=False, initial=True)
     trailing_trigger = forms.ChoiceField(
-        label="شروع Trailing", choices=(("1", "TP1"), ("2", "TP2"), ("3", "TP3")), initial="1"
+        label="شروع Trailing",
+        choices=(("1", "TP1"), ("2", "TP2"), ("3", "TP3"), ("4", "TP4")),
+        initial="1",
     )
     trailing_distance_percent = forms.IntegerField(
         label="فاصله Trailing (%)", min_value=1, max_value=99, initial=1
@@ -43,6 +46,7 @@ class ExternalTradePolicyForm(forms.Form):
                 "tp1",
                 "tp2",
                 "tp3",
+                "tp4",
                 "trailing_sl_enabled",
                 "trailing_enabled",
                 "trailing_trigger",
@@ -88,10 +92,16 @@ class ExternalTradePolicyForm(forms.Form):
         targets = [data["tp1"]]
         if data.get("tp2") is not None:
             targets.append(data["tp2"])
-        if data.get("tp3") is not None:
+        tp3 = data.get("tp3")
+        if tp3 is not None:
             if data.get("tp2") is None:
                 self.add_error("tp3", "TP3 بدون TP2 معتبر نیست.")
-            targets.append(data["tp3"])
+            targets.append(tp3)
+        tp4 = data.get("tp4")
+        if tp4 is not None:
+            if tp3 is None:
+                self.add_error("tp4", "TP4 بدون TP3 معتبر نیست.")
+            targets.append(tp4)
         if not (data["stop_loss"] < entry and all(tp > entry for tp in targets)):
             raise ValidationError("برای Spot Long باید SL پایین‌تر و TPها بالاتر از Entry باشند.")
         if targets != sorted(set(targets)):

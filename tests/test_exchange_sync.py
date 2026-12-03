@@ -1,9 +1,12 @@
 import json
+from unittest.mock import patch
 
 import pytest
+from apps.exchanges.adapters import AuthenticationError, PermissionReport
 from apps.exchanges.models import BalanceSnapshot, Exchange, ExchangeMarket, UserExchangeAccount
 from apps.exchanges.security import set_account_credentials
 from apps.exchanges.services import sync_exchange_account
+from django.db import IntegrityError
 from django.urls import reverse
 
 
@@ -96,6 +99,25 @@ def test_add_simulator_ignores_supplied_secret_and_disable_is_immediate(
 
 
 @pytest.mark.django_db
+def test_account_creation_never_echoes_database_row_on_integrity_error(client, django_user_model):
+    owner = django_user_model.objects.create_user(username="account-db-error")
+    client.force_login(owner)
+    exchange = Exchange.objects.get(code="simulator")
+    private_detail = "encrypted-credential-payload-must-not-leak"
+    with patch(
+        "apps.exchanges.forms.ExchangeConnectionForm.save",
+        side_effect=IntegrityError(private_detail),
+    ):
+        response = client.post(
+            reverse("exchange-account-add"),
+            {"exchange": exchange.pk, "label": "خطای پایگاه داده", "environment": "paper"},
+        )
+    assert response.status_code == 200
+    assert private_detail not in response.content.decode()
+    assert "اتصال ذخیره نشد" in response.content.decode()
+
+
+@pytest.mark.django_db
 def test_live_sync_cannot_reenable_paused_trading(django_user_model):
     from apps.operations.models import AccountControl
     from django.test import override_settings
@@ -122,3 +144,46 @@ def test_live_sync_cannot_reenable_paused_trading(django_user_model):
         sync_exchange_account(account)
     account.refresh_from_db()
     assert account.trading_enabled
+
+
+@pytest.mark.django_db
+def test_failed_sync_persists_safe_error_without_reopening_trading(django_user_model, monkeypatch):
+    owner = django_user_model.objects.create_user(username="sync-failed")
+    account = create_simulator_account(owner)
+    account.trading_enabled = True
+    account.save(update_fields=["trading_enabled", "updated_at"])
+
+    class RejectedAdapter:
+        def validate_credentials(self):
+            raise AuthenticationError("provider response must never be stored")
+
+    monkeypatch.setattr("apps.exchanges.services.get_adapter", lambda *a, **kw: RejectedAdapter())
+    with pytest.raises(AuthenticationError):
+        sync_exchange_account(account)
+    account.refresh_from_db()
+    assert account.status == "error"
+    assert account.trading_enabled is False
+    assert account.permissions == {"connection_error": "authentication_error"}
+
+
+@pytest.mark.django_db
+def test_read_only_account_connects_without_trade_permission(django_user_model, monkeypatch):
+    owner = django_user_model.objects.create_user(username="sync-read-only")
+    account = create_simulator_account(owner)
+
+    class ReadOnlyAdapter:
+        def validate_credentials(self):
+            return PermissionReport(True, False, False, False, True)
+
+        def fetch_markets(self):
+            return []
+
+        def fetch_balance(self):
+            return []
+
+    monkeypatch.setattr("apps.exchanges.services.get_adapter", lambda *a, **kw: ReadOnlyAdapter())
+    result = sync_exchange_account(account)
+    account.refresh_from_db()
+    assert result["status"] == account.status == "connected"
+    assert account.permissions["can_read"] is True
+    assert account.trading_enabled is False

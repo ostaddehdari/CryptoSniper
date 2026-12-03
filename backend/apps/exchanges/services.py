@@ -1,6 +1,7 @@
 import hashlib
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import transaction
 from django.utils import timezone
 
@@ -39,29 +40,54 @@ def permission_payload(report):
     }
 
 
-@transaction.atomic
 def sync_exchange_account(account):
-    locked = (
-        UserExchangeAccount.objects.select_for_update()
-        .select_related("exchange")
-        .get(pk=account.pk)
-    )
-    if locked.status == UserExchangeAccount.Status.DISABLED:
+    current = UserExchangeAccount.objects.select_related("exchange").get(pk=account.pk)
+    if current.status == UserExchangeAccount.Status.DISABLED:
         raise AdapterError("اتصال غیرفعال است.")
-    adapter = get_adapter(
-        locked.exchange.adapter_code,
-        credentials=_credentials_for(locked),
-        environment=locked.environment,
-    )
+    credential_marker = (current.credential_key_version, current.credentials_encrypted)
     try:
+        adapter = get_adapter(
+            current.exchange.adapter_code,
+            credentials=_credentials_for(current),
+            environment=current.environment,
+        )
         permission = adapter.validate_credentials()
         markets = adapter.fetch_markets()
         balances = adapter.fetch_balance()
-    except AdapterError:
-        locked.status = UserExchangeAccount.Status.ERROR
-        locked.trading_enabled = False
-        locked.save(update_fields=("status", "trading_enabled", "updated_at"))
+    except (AdapterError, ValidationError, ImproperlyConfigured) as error:
+        # Persist a bounded code in a separate transaction: raising from within
+        # the original atomic block used to roll back the error status itself.
+        with transaction.atomic():
+            locked = UserExchangeAccount.objects.select_for_update().get(pk=current.pk)
+            if (
+                locked.status != UserExchangeAccount.Status.DISABLED
+                and (locked.credential_key_version, locked.credentials_encrypted)
+                == credential_marker
+            ):
+                locked.status = UserExchangeAccount.Status.ERROR
+                locked.trading_enabled = False
+                locked.permissions = {
+                    "connection_error": getattr(error, "code", None) or "credential_unavailable"
+                }
+                locked.save(
+                    update_fields=("status", "trading_enabled", "permissions", "updated_at")
+                )
         raise
+    return _persist_sync(current.pk, credential_marker, permission, markets, balances)
+
+
+@transaction.atomic
+def _persist_sync(account_id, credential_marker, permission, markets, balances):
+    locked = (
+        UserExchangeAccount.objects.select_for_update()
+        .select_related("exchange")
+        .get(pk=account_id)
+    )
+    if (
+        locked.status == UserExchangeAccount.Status.DISABLED
+        or (locked.credential_key_version, locked.credentials_encrypted) != credential_marker
+    ):
+        raise AdapterError("اتصال هنگام همگام‌سازی تغییر کرده است؛ دوباره بررسی کنید.")
 
     now = timezone.now()
     locked.permissions = permission_payload(permission)
@@ -78,7 +104,7 @@ def sync_exchange_account(account):
     locked.trading_enabled = permission.safe_for_trading and live_allowed
     locked.status = (
         UserExchangeAccount.Status.CONNECTED
-        if permission.safe_for_trading
+        if permission.can_read
         else UserExchangeAccount.Status.RESTRICTED
     )
     locked.last_verified_at = now

@@ -11,7 +11,7 @@ from apps.exchanges.adapters import (
     PermissionReport,
     get_adapter,
 )
-from apps.exchanges.live_orders import execute_live_spot_order
+from apps.exchanges.live_orders import execute_live_spot_order, queue_live_spot_order
 from apps.exchanges.models import ExchangeMarket, LiveSpotOrder, UserExchangeAccount
 from apps.operations.acceptance import spot_provider_acceptance
 from apps.trading.boundary import require_approved_live_spot_provider
@@ -73,6 +73,30 @@ def _pending_live_order(owner):
         price=Decimal("65000"),
     )
     return account, order
+
+
+@pytest.mark.django_db
+@override_settings(LIVE_TRADING_ENABLED=True)
+def test_live_order_client_id_fits_nobitex_documented_limit(django_user_model, monkeypatch):
+    owner = django_user_model.objects.create_user(username="s31-client-id")
+    account, original = _pending_live_order(owner)
+    monkeypatch.setattr(
+        "apps.exchanges.live_orders.require_approved_live_spot_provider", lambda account: None
+    )
+    created, new = queue_live_spot_order(
+        owner,
+        account,
+        {
+            "request_key": uuid.uuid4(),
+            "market": original.market,
+            "side": "buy",
+            "amount": Decimal("0.001"),
+            "price": Decimal("65000"),
+        },
+    )
+    assert new is True
+    assert created.client_order_id.startswith("cs-")
+    assert len(created.client_order_id) <= 32
 
 
 @pytest.mark.django_db

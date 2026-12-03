@@ -5,6 +5,7 @@
     <div class="s24-actions"><a class="s24-button" href="{% url 'security-step-up' %}">تأیید عملیات حساس</a><a class="s24-button" href="{% url 'exchange-center' %}">همه اتصال‌ها</a></div>
   </div>
   {% if messages %}{% for message in messages %}<div class="s24-panel s24-notice">{{ message }}</div>{% endfor %}{% endif %}
+  {% if connection_error_label %}<div class="s24-panel s24-notice" role="alert">{{ connection_error_label }}</div>{% endif %}
 
   <div class="s24-panel">
     <div class="s24-panel-head"><div><strong>{{ account.exchange.name }}</strong><small>{{ account.get_status_display }}</small></div><span class="s24-status">{{ account.status|upper }}</span></div>

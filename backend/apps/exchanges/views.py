@@ -63,7 +63,14 @@ def add_exchange_account(request):
                         "account_id": account.pk,
                     },
                 )
-        except (ValidationError, IntegrityError, ImproperlyConfigured, ValueError) as error:
+        except IntegrityError:
+            # Database diagnostics can include an entire failing row. Do not
+            # echo encrypted credential blobs or provider metadata into HTML.
+            form.add_error(
+                None,
+                "اتصال ذخیره نشد؛ ساختار پایگاه داده یا نام تکراری را بررسی کنید.",
+            )
+        except (ValidationError, ImproperlyConfigured, ValueError) as error:
             form.add_error(None, "; ".join(getattr(error, "messages", [str(error)])))
         else:
             try:
@@ -88,11 +95,24 @@ def add_exchange_account(request):
 def exchange_account_detail(request, pk):
     account = _owned_account(request.user, pk)
     markets = account.exchange.markets.filter(active=True)[:50]
+    connection_errors = {
+        "authentication_error": "کلید یا امضای API رد شد؛ کلید، Secret و IP را بررسی کنید.",
+        "unsafe_permissions": "مجوز برداشت فعال است؛ کلید بدون برداشت بسازید.",
+        "invalid_provider_response": "پاسخ صرافی معتبر نبود؛ دسترسی API را بررسی کنید.",
+        "credential_unavailable": "کلید قابل خواندن نیست؛ رمزنگاری سرور را بررسی کنید.",
+        "adapter_error": "ارتباط با صرافی کامل نشد؛ بعداً دوباره همگام‌سازی کنید.",
+    }
     return render(
         request,
         "exchanges/detail.html",
         {
             "account": account,
+            "connection_error_label": connection_errors.get(
+                account.permissions.get("connection_error"),
+                "اتصال برقرار نشد؛ تنظیمات کلید و وضعیت API صرافی را بررسی کنید.",
+            )
+            if account.status == UserExchangeAccount.Status.ERROR
+            else None,
             "balances": latest_balances(account),
             "markets": markets,
             "live_enabled": settings.LIVE_TRADING_ENABLED,

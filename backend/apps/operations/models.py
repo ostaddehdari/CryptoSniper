@@ -87,6 +87,7 @@ class ExternalTradePolicy(models.Model):
     tp1 = models.DecimalField(max_digits=32, decimal_places=16)
     tp2 = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
     tp3 = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
+    tp4 = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
     trailing_enabled = models.BooleanField(default=True)
     trailing_sl_enabled = models.BooleanField(default=True)
     trailing_trigger = models.PositiveSmallIntegerField(default=1)
@@ -114,7 +115,7 @@ class ExternalTradePolicy(models.Model):
                 name="external_policy_positive_core_values",
             ),
             models.CheckConstraint(
-                condition=Q(trailing_trigger__gte=1) & Q(trailing_trigger__lte=3),
+                condition=Q(trailing_trigger__gte=1) & Q(trailing_trigger__lte=4),
                 name="external_policy_trigger_range",
             ),
             models.CheckConstraint(

@@ -1,4 +1,5 @@
 import json
+from importlib import import_module
 from unittest.mock import patch
 
 import pytest
@@ -6,7 +7,7 @@ from apps.exchanges.adapters import AuthenticationError, PermissionReport
 from apps.exchanges.models import BalanceSnapshot, Exchange, ExchangeMarket, UserExchangeAccount
 from apps.exchanges.security import set_account_credentials
 from apps.exchanges.services import sync_exchange_account
-from django.db import IntegrityError
+from django.db import IntegrityError, connection
 from django.urls import reverse
 
 
@@ -115,6 +116,48 @@ def test_account_creation_never_echoes_database_row_on_integrity_error(client, d
     assert response.status_code == 200
     assert private_detail not in response.content.decode()
     assert "اتصال ذخیره نشد" in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_nobitex_account_insert_with_required_legacy_error_message(
+    client, django_user_model, monkeypatch
+):
+    """The production-only column must not reject a new encrypted account."""
+    owner = django_user_model.objects.create_user(username="legacy-nobitex-owner")
+    exchange = Exchange.objects.get(code="nobitex")
+    client.force_login(owner)
+    queued = []
+    monkeypatch.setattr(
+        "apps.exchanges.views.sync_exchange_account.apply_async",
+        lambda args, queue: queued.append((args, queue)),
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "ALTER TABLE exchanges_userexchangeaccount "
+            "ADD COLUMN last_error_message varchar(255) NOT NULL DEFAULT ''"
+        )
+        cursor.execute(
+            "ALTER TABLE exchanges_userexchangeaccount ALTER COLUMN last_error_message DROP DEFAULT"
+        )
+    migration = import_module("apps.exchanges.migrations.0009_legacy_account_error_message_default")
+    with connection.schema_editor() as schema_editor:
+        migration.repair_legacy_message_default(None, schema_editor)
+    response = client.post(
+        reverse("exchange-account-add"),
+        {
+            "exchange": exchange.pk,
+            "label": "حساب آزمایشی طرح قدیمی",
+            "environment": "live",
+            "api_key": "synthetic-nobitex-token",
+            "no_withdrawal_confirmed": "on",
+        },
+    )
+    assert response.status_code == 302
+    account = UserExchangeAccount.objects.get(owner=owner, exchange=exchange)
+    assert account.environment == "live"
+    assert account.trading_enabled is False
+    assert "synthetic-nobitex-token" not in account.credentials_encrypted
+    assert queued == [([account.pk], "maintenance")]
 
 
 @pytest.mark.django_db

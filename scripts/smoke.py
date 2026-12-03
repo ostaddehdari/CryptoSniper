@@ -450,7 +450,8 @@ def main():
                     lambda: Trade.objects.get(pk=trade.pk).state == "open",
                     seconds=45,
                 )
-                page.goto(base + f"/paper/{trade.pk}/", wait_until="domcontentloaded")
+                # The paper page is already open and refreshes itself while the worker
+                # processes the order; navigating again races with that refresh.
                 page.get_by_text("Position از Fillهای ثبت‌شده").wait_for()
                 page.screenshot(path=str(artifacts / "paper-trade-desktop.png"), full_page=True)
                 page.get_by_role("button", name="شروع سناریوی قیمت دستی Paper", exact=False).click()

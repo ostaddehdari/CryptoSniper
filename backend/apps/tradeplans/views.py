@@ -8,14 +8,19 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
+from kombu.exceptions import OperationalError
 
+from apps.accounts.audit import record_audit
 from apps.accounts.models import TradingPreferences
-from apps.accounts.security import session_api_required
+from apps.accounts.security import session_api_required, step_up_required
+from apps.exchanges.live_orders import queue_live_spot_order
 from apps.exchanges.models import UserExchangeAccount
+from apps.exchanges.tasks import live_spot_order
 from apps.marketdata.search import eligible_markets
 from apps.signals.models import Signal
 
 from .forms import ManualTradeForm
+from .live_entry import entry_intent, signed_intent, verify_intent
 from .models import TradePlan
 from .service import approve_plan, create_draft, update_draft
 
@@ -196,6 +201,56 @@ def confirm_plan(request, pk):
     except (ValueError, ValidationError) as error:
         messages.error(request, str(error))
     return redirect("manual-preview", pk=pk)
+
+
+@login_required
+@never_cache
+@require_GET
+def preview_live_entry(request, pk):
+    plan = owned(request.user, pk)
+    try:
+        intent = entry_intent(plan)
+        token = signed_intent(plan, intent)
+        error = None
+    except (ValidationError, ValueError, KeyError) as exc:
+        intent, token = None, None
+        error = "؛ ".join(getattr(exc, "messages", [str(exc)]))
+    return render(
+        request,
+        "tradeplans/live_entry.html",
+        {"plan": plan, "intent": intent, "token": token, "error": error, "nav": "manual"},
+    )
+
+
+@login_required
+@require_POST
+@step_up_required
+def submit_live_entry(request, pk):
+    plan = owned(request.user, pk)
+    try:
+        intent = entry_intent(plan)
+        verify_intent(plan, request.POST.get("preview_token", ""), intent)
+        order, created = queue_live_spot_order(request.user, plan.exchange_account, intent)
+        if created:
+            record_audit(
+                "manual.live_entry_queued",
+                request=request,
+                user=request.user,
+                metadata={"plan_id": plan.pk, "order_id": order.pk},
+            )
+            try:
+                live_spot_order.apply_async(args=[order.pk], queue="orders")
+                messages.success(request, "سفارش خرید Limit با شناسهٔ یکتا در صف ثبت شد.")
+            except OperationalError:
+                messages.warning(
+                    request, "سفارش ذخیره شد؛ Dispatcher پس از بازیابی صف آن را می‌فرستد."
+                )
+        else:
+            messages.info(request, "سفارش این برنامه قبلاً ثبت شده است؛ درخواست تکرار نشد.")
+        return redirect("exchange-account-detail", pk=plan.exchange_account_id)
+    except (ValidationError, IntegrityError, ValueError, KeyError) as exc:
+        messages.error(request, "؛ ".join(getattr(exc, "messages", [str(exc)])))
+        return redirect("manual-live-preview", pk=pk)
 
 
 def _serialized(plan):

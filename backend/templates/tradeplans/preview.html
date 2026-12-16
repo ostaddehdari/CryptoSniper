@@ -41,6 +41,13 @@
   </div>
 
   {% if plan.status == 'ready' %}
+  {% if plan.market.market_type == 'spot' and plan.side == 'long' and snapshot.entry_mode == 'limit' %}
+  <div class="s24-panel s24-list-panel">
+    <div class="s24-panel-head"><h2>ورود واقعی Spot</h2><span class="s24-status">LIMIT</span></div>
+    <p class="s24-muted">قیمت، حجم و کارمزد با موجودی و مجوز حساب دوباره بررسی می‌شوند. SL و TP برنامه در این مرحله اجرا نمی‌شوند.</p>
+    <a class="s24-button" href="{% url 'manual-live-preview' plan.pk %}">بررسی سفارش واقعی</a>
+  </div>
+  {% endif %}
   <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><h2>اجرای آزمایشی Paper</h2><span class="s24-status">PAPER ONLY</span></div>
     <p class="s24-muted">فقط حساب Simulator و Spot Long با اهرم ۱؛ دستور واقعی به صرافی ارسال نمی‌شود.</p>

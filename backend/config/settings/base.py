@@ -233,6 +233,11 @@ CELERY_BEAT_SCHEDULE["market-display-refresh"] = {
     "schedule": 30.0,
     "options": {"queue": "market_data", "expires": 20},
 }
+CELERY_BEAT_SCHEDULE["connected-btc-quotes"] = {
+    "task": "marketdata.refresh_connected_btc",
+    "schedule": 20.0,
+    "options": {"queue": "market_data", "expires": 18},
+}
 
 LOGGING = {
     "version": 1,

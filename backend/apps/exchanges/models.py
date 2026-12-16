@@ -154,6 +154,7 @@ class UserExchangeAccount(UserOwnedModel):
         constraints = [
             models.UniqueConstraint(
                 fields=("owner", "exchange", "label"),
+                condition=~Q(credentials_encrypted=""),
                 name="user_exchange_account_label_unique",
             )
         ]

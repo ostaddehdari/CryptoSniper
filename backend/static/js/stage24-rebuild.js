@@ -567,8 +567,10 @@
       const provider = qs("[data-market-provider]");
       if (provider) provider.textContent = (payload.provider_label || payload.provider || "داده عمومی بازار") + (payload.quote?.observed_at ? " · " + faDate(payload.quote.observed_at) : "");
       const label = qs("[data-market-live-label]");
-      if (label) label.textContent = payload.quote?.price && !payload.quote.stale ? `قیمت فعلی ${n(payload.quote.price)}` : "قیمت تازه در دسترس نیست";
       const last = payload.candles?.at(-1);
+      if (label) label.textContent = payload.quote?.price && !payload.quote.stale
+        ? `قیمت فعلی ${n(payload.quote.price)}`
+        : last ? `آخرین کندل ${n(last.close)} · قیمت لحظه‌ای تأیید نشده` : "قیمت تازه در دسترس نیست";
       const entry = qs('[data-newtrade-form] [name="entry_price"]');
       if (entry && qs('[data-newtrade-form] [name="entry_mode"]')?.value === "market") {
         entry.value = payload.quote?.price && !payload.quote.stale ? payload.quote.price : "";

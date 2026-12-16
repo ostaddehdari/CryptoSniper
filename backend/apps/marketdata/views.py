@@ -3,6 +3,7 @@
 import asyncio
 import json
 from datetime import timedelta
+from decimal import Decimal, InvalidOperation
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
@@ -15,13 +16,37 @@ from django.views.decorators.http import require_GET
 from apps.accounts.security import session_api_required
 from apps.exchanges.adapters import AdapterError, get_adapter
 from apps.exchanges.models import UserExchangeAccount
+from apps.exchanges.spot_base import JsonHttpTransport
 
 from .feeds import get_quote
 from .search import eligible_markets, search_markets
 
-HEADER_TICKER_CACHE_KEY = "marketdata:v1:header-usdt"
+HEADER_TICKER_CACHE_KEY = "marketdata:v2:header-usdt"
 HEADER_TICKER_FRESH_SECONDS = 20
 HEADER_TICKER_STALE_SECONDS = 300
+
+
+def _kraken_usdt_usd(transport=None):
+    """Read a bounded public USDT/USD last trade as a display-only fallback."""
+    transport = transport or JsonHttpTransport()
+    payload = transport.request(
+        "GET",
+        "https://api.kraken.com/0/public/Ticker?pair=USDTUSD",
+        headers={"Accept": "application/json", "User-Agent": "CryptoSniper/0.22"},
+        timeout=8,
+    )
+    if not isinstance(payload, dict) or payload.get("error") != []:
+        raise ValueError("Invalid public USD reference")
+    result = payload.get("result")
+    if not isinstance(result, dict) or len(result) != 1:
+        raise ValueError("Invalid public USD reference")
+    try:
+        price = Decimal(str(next(iter(result.values()))["c"][0]))
+    except (KeyError, IndexError, TypeError, InvalidOperation) as error:
+        raise ValueError("Invalid public USD reference") from error
+    if not price.is_finite() or price <= 0:
+        raise ValueError("Invalid public USD reference")
+    return price
 
 
 def _header_ticker_value():
@@ -38,6 +63,7 @@ def _header_ticker_value():
         "units": {"usdt_usd": "USD", "usdt_toman": "IRT (تومان)"},
         "observed_at": timezone.now().isoformat(),
         "stale": False,
+        "unavailable": False,
     }
     now = timezone.now()
 
@@ -55,23 +81,33 @@ def _header_ticker_value():
     except (AdapterError, ValueError, TypeError, KeyError):
         pass
 
+    if payload["usdt_usd"] is None:
+        try:
+            payload["usdt_usd"] = str(_kraken_usdt_usd())
+            payload["sources"]["usdt_usd"] = "kraken_public_usdt_usd"
+            payload["source_times"]["usdt_usd"] = timezone.now().isoformat()
+        except (AdapterError, ValueError, TypeError, KeyError):
+            pass
+
     try:
         adapter = get_adapter("nobitex", credentials={}, environment="paper")
         ticker = adapter.fetch_ticker("USDT/IRT")
         if fresh(ticker):
-            payload["usdt_toman"] = str(ticker.price)
-            payload["sources"]["usdt_toman"] = "nobitex_public_usdt_irt"
+            payload["usdt_toman"] = str(ticker.price / Decimal("10"))
+            payload["sources"]["usdt_toman"] = "nobitex_public_usdt_irt_rial_to_toman"
             payload["source_times"]["usdt_toman"] = ticker.observed_at.isoformat()
     except (AdapterError, ValueError, TypeError, KeyError):
         pass
 
     for field in ("usdt_usd", "usdt_toman"):
         if payload[field] is None:
-            payload["stale"] = True
             if stale:
                 payload[field] = stale.get(field)
                 payload["sources"][field] = stale.get("sources", {}).get(field)
                 payload["source_times"][field] = stale.get("source_times", {}).get(field)
+                payload["stale"] = payload["stale"] or payload[field] is not None
+            if payload[field] is None:
+                payload["unavailable"] = True
 
     if payload["usdt_usd"] is None and payload["usdt_toman"] is None:
         return payload

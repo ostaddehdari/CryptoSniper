@@ -29,8 +29,9 @@ def test_ticker_uses_source_time_units_and_marks_fallback_stale(monkeypatch):
             return Ticker(symbol, Decimal("117000" if self.code == "nobitex" else "1.0001"), now)
 
     monkeypatch.setattr("apps.marketdata.views.get_adapter", lambda code, **kw: Adapter(code))
+    monkeypatch.setattr("apps.marketdata.views._kraken_usdt_usd", lambda: Decimal("1.0002"))
     first = _header_ticker_value()
-    assert first["usdt_toman"] == "117000"
+    assert first["usdt_toman"] == "11700"
     assert first["units"]["usdt_toman"] == "IRT (تومان)"
     assert first["source_times"]["usdt_toman"] == now.isoformat()
     cache.delete(HEADER_TICKER_CACHE_KEY)
@@ -43,7 +44,52 @@ def test_ticker_uses_source_time_units_and_marks_fallback_stale(monkeypatch):
     with patch("apps.marketdata.views.timezone.now", return_value=now):
         fallback = _header_ticker_value()
     assert fallback["stale"] is True
-    assert fallback["usdt_toman"] == "117000"
+    assert fallback["usdt_toman"] == "11700"
+
+
+def test_header_uses_kraken_when_binance_is_unavailable_without_marking_toman_stale(monkeypatch):
+    cache.delete(HEADER_TICKER_CACHE_KEY)
+    cache.delete(HEADER_TICKER_CACHE_KEY + ":stale")
+    now = timezone.now()
+
+    def adapter(code, **kw):
+        class Stub:
+            def fetch_ticker(self, symbol):
+                if code == "binance":
+                    raise ValueError("unavailable")
+                return Ticker(symbol, Decimal("3061920"), now)
+
+        return Stub()
+
+    monkeypatch.setattr("apps.marketdata.views.get_adapter", adapter)
+    monkeypatch.setattr("apps.marketdata.views._kraken_usdt_usd", lambda: Decimal("0.9999"))
+    payload = _header_ticker_value()
+    assert payload["usdt_usd"] == "0.9999"
+    assert payload["usdt_toman"] == "306192"
+    assert payload["stale"] is False and payload["unavailable"] is False
+    assert payload["sources"]["usdt_usd"] == "kraken_public_usdt_usd"
+
+
+def test_kraken_rejects_invalid_price_and_error():
+    from apps.marketdata.views import _kraken_usdt_usd
+
+    class Transport:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def request(self, method, url, **kw):
+            assert method == "GET" and "USDTUSD" in url
+            return self.payload
+
+    valid = {"error": [], "result": {"USDTUSD": {"c": ["1.01"]}}}
+    assert _kraken_usdt_usd(Transport(valid)) == Decimal("1.01")
+    invalid_responses = (
+        {"error": ["bad"], "result": {}},
+        {"error": [], "result": {"USDTUSD": {"c": ["NaN"]}}},
+    )
+    for invalid in invalid_responses:
+        with pytest.raises(ValueError):
+            _kraken_usdt_usd(Transport(invalid))
 
 
 @pytest.mark.django_db

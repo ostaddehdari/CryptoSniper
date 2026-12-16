@@ -20,7 +20,7 @@ from .adapters import (
     UnsupportedOperationError,
     register_adapter,
 )
-from .spot_base import SpotAdapterBase, canonical_symbol, decimal, observed_at, provider_symbol
+from .spot_base import SpotAdapterBase, canonical_symbol, decimal, observed_at
 
 
 class NobitexPrivateKeyRequired(AuthenticationError):
@@ -180,7 +180,7 @@ class NobitexAdapter(SpotAdapterBase):
         return markets
 
     def fetch_ticker(self, symbol):
-        payload = self._request("GET", "/v3/orderbook/" + provider_symbol(symbol))
+        payload = self._request("GET", "/v3/orderbook/" + self._market_symbol(symbol))
         return Ticker(
             symbol.upper(),
             decimal(payload["lastTradePrice"]),
@@ -188,7 +188,7 @@ class NobitexAdapter(SpotAdapterBase):
         )
 
     def fetch_orderbook(self, symbol):
-        payload = self._request("GET", "/v3/orderbook/" + provider_symbol(symbol))
+        payload = self._request("GET", "/v3/orderbook/" + self._market_symbol(symbol))
         try:
             return {
                 "symbol": symbol.upper(),
@@ -198,6 +198,11 @@ class NobitexAdapter(SpotAdapterBase):
             }
         except (KeyError, TypeError, ValueError) as error:
             raise InvalidProviderResponse("nobitex_invalid_orderbook") from error
+
+    @staticmethod
+    def _market_symbol(symbol):
+        # Nobitex base assets such as 100K_FLOKI retain the underscore.
+        return symbol.upper().replace("/", "")
 
     @staticmethod
     def _nobitex_order(item, fallback=None):

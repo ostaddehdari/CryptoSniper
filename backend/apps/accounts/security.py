@@ -95,7 +95,10 @@ def step_up_required(view):
             return JsonResponse({"error": "authentication_required"}, status=401)
         if not has_recent_step_up(request):
             verify_url = reverse("security-step-up")
-            if "text/html" in request.headers.get("Accept", ""):
+            accepts = request.headers.get("Accept", "")
+            if "text/html" in accepts or (
+                request.POST.get("return_to") and "application/json" not in accepts
+            ):
                 target = safe_step_up_return_path(request.POST.get("return_to", ""))
                 if target:
                     verify_url += "?" + urlencode({"next": target})

@@ -32,7 +32,6 @@ def _owned_account(user, pk):
 def exchange_center(request):
     accounts = (
         UserExchangeAccount.objects.for_user(request.user)
-        .exclude(status=UserExchangeAccount.Status.DISABLED)
         .exclude(credentials_encrypted="")
         .select_related("exchange")
     )
@@ -210,6 +209,10 @@ def request_account_sync(request, pk):
     if account.status == UserExchangeAccount.Status.DISABLED:
         messages.error(request, "اتصال غیرفعال است و همگام‌سازی نمی‌شود.")
     else:
+        account.status = UserExchangeAccount.Status.PENDING
+        account.trading_enabled = False
+        account.permissions = {}
+        account.save(update_fields=("status", "trading_enabled", "permissions", "updated_at"))
         try:
             sync_exchange_account.apply_async(args=[account.pk], queue="maintenance")
         except OperationalError:
@@ -226,6 +229,33 @@ def request_account_sync(request, pk):
             metadata={"exchange": account.exchange.code, "account_id": account.pk},
         )
         messages.success(request, "بررسی مجوز، بازارها و موجودی در صف قرار گرفت.")
+    return redirect("exchange-account-detail", pk=account.pk)
+
+
+@login_required
+@require_POST
+def enable_exchange_account(request, pk):
+    account = _owned_account(request.user, pk)
+    if account.status != UserExchangeAccount.Status.DISABLED or not account.credentials_encrypted:
+        messages.error(request, "این اتصال برای فعال‌سازی دوباره در دسترس نیست.")
+        return redirect("exchange-account-detail", pk=account.pk)
+    account.status = UserExchangeAccount.Status.PENDING
+    account.trading_enabled = False
+    account.permissions = {}
+    account.save(update_fields=("status", "trading_enabled", "permissions", "updated_at"))
+    record_audit(
+        "exchange_account.reenabled",
+        request=request,
+        user=request.user,
+        metadata={"exchange": account.exchange.code, "account_id": account.pk},
+    )
+    try:
+        sync_exchange_account.apply_async(args=[account.pk], queue="maintenance")
+        messages.success(request, "اتصال برای بررسی دوباره در صف قرار گرفت.")
+    except OperationalError:
+        messages.warning(
+            request, "اتصال در انتظار بررسی است؛ صف در دسترس نیست. همگام‌سازی را بزنید."
+        )
     return redirect("exchange-account-detail", pk=account.pk)
 
 
@@ -280,8 +310,8 @@ def revoke_exchange_account(request, pk):
         user=request.user,
         metadata={"account_id": account.pk, "exchange": account.exchange.code},
     )
-    messages.success(request, "کلید اتصال حذف و اجرای آن فوراً متوقف شد.")
-    return redirect("exchange-account-detail", pk=account.pk)
+    messages.success(request, "کلید اتصال حذف و اجرای آن فوراً متوقف شد؛ سابقهٔ معاملات حفظ شد.")
+    return redirect("exchange-center")
 
 
 def _account_payload(account):

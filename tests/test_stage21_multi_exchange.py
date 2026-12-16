@@ -119,6 +119,23 @@ def test_nobitex_reads_wallets_and_uses_token_without_secret():
     assert transport.calls[0][2]["Authorization"] == "Token token"
 
 
+def test_nobitex_orderbook_keeps_underscore_in_market_symbol():
+    transport = FakeTransport(
+        {
+            "/v3/orderbook/100K_FLOKIIRT": {
+                "lastTradePrice": "12345",
+                "lastUpdate": 1700000000000,
+                "bids": [["12344", "2"]],
+                "asks": [["12346", "3"]],
+            }
+        }
+    )
+    adapter = NobitexAdapter({}, transport=transport)
+    assert adapter.fetch_ticker("100K_FLOKI/IRT").price == Decimal("12345")
+    assert adapter.fetch_orderbook("100K_FLOKI/IRT")["bids"][0][0] == Decimal("12344")
+    assert all("100K_FLOKIIRT" in call[1] for call in transport.calls)
+
+
 def test_nobitex_api_key_signs_exact_get_query_and_post_body():
     private = Ed25519PrivateKey.from_private_bytes(b"a" * 32)
     public = base64.urlsafe_b64encode(

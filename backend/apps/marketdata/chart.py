@@ -126,14 +126,16 @@ def _signal_overlay(user, signal_id, candles):
     }
 
 
-def _trade_overlay(user, trade_id, market_id):
+def _trade_overlay(user, trade_id, market_id=None):
     trade = (
-        Trade.objects.filter(owner=user, pk=trade_id, market_id=market_id)
+        Trade.objects.filter(owner=user, pk=trade_id)
         .select_related("market", "protection")
         .prefetch_related("targets")
         .first()
     )
     if not trade:
+        return None
+    if market_id is not None and trade.market_id != market_id:
         return None
     levels = [{"kind": "entry", "label": "Entry", "price": _number(trade.entry_price)}]
     for target in trade.targets.order_by("position"):
@@ -180,7 +182,7 @@ def _trade_overlay(user, trade_id, market_id):
     }
 
 
-def _external_overlay(user, observation_id, market_id):
+def _external_overlay(user, observation_id, market_id=None):
     observation = (
         ExternalObservation.objects.filter(account__owner=user, pk=observation_id)
         .select_related("account__exchange")
@@ -189,7 +191,7 @@ def _external_overlay(user, observation_id, market_id):
     if not observation:
         return None
     policy = ExternalTradePolicy.objects.filter(observation=observation).first()
-    if policy and policy.market_id != market_id:
+    if policy and market_id is not None and policy.market_id != market_id:
         return None
     payload = observation.payload if isinstance(observation.payload, dict) else {}
     levels = []

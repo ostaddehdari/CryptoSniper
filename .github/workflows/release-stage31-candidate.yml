@@ -6,6 +6,7 @@ on:
       - .github/workflows/release-stage31-candidate.yml
       - scripts/build_stage31_release.py
       - scripts/cryptosniper-stage24-rebuild-run.sh
+      - backend/apps/marketdata/chart.py
   workflow_dispatch:
 permissions:
   contents: write
@@ -34,7 +35,7 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             echo 'Candidate release already exists; refusing to replace immutable assets.'
           else
-            gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease \
+            gh release create "$tag" "dist/CryptoSniper-Stage31-${PIN:0:12}.zip" dist/cryptosniper-stage31-run.sh dist/SHA256SUMS.txt dist/build-report.json --target "$GITHUB_SHA" --prerelease \
               --title "CryptoSniper Stage31 owner-entry candidate ${GITHUB_SHA:0:12}" \
               --notes 'Code candidate for owner credential entry. Behavioral/provider tests deferred by owner. Live trading disabled; no real orders authorized.'
           fi

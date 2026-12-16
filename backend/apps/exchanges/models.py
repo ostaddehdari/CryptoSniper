@@ -237,8 +237,8 @@ class LiveSpotOrder(models.Model):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     account = models.ForeignKey(UserExchangeAccount, on_delete=models.PROTECT)
     market = models.ForeignKey(ExchangeMarket, on_delete=models.PROTECT)
-    close_source = models.OneToOneField(
-        "self", on_delete=models.PROTECT, null=True, blank=True, related_name="manual_close_order"
+    close_source = models.ForeignKey(
+        "self", on_delete=models.PROTECT, null=True, blank=True, related_name="manual_close_orders"
     )
     scheduled_due_at = models.DateTimeField(null=True, blank=True)
     request_key = models.UUIDField(default=uuid.uuid4)
@@ -259,6 +259,21 @@ class LiveSpotOrder(models.Model):
     class Meta:
         ordering = ("-created_at",)
         constraints = [
+            models.UniqueConstraint(
+                fields=("close_source",),
+                condition=Q(
+                    state__in=(
+                        "pending",
+                        "submitting",
+                        "open",
+                        "partial",
+                        "uncertain",
+                        "filled",
+                        "cancelled",
+                    )
+                ),
+                name="live_spot_one_nonfailed_close",
+            ),
             models.UniqueConstraint(
                 fields=("owner", "request_key"), name="live_spot_order_owner_request_unique"
             ),

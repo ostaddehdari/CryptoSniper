@@ -115,7 +115,9 @@ def queue_live_spot_order(owner, account, cleaned):
             or source.state != LiveSpotOrder.State.FILLED
             or not source.filled_amount
             or source.filled_amount < amount
-            or LiveSpotOrder.objects.filter(close_source=source).exists()
+            or LiveSpotOrder.objects.filter(close_source=source)
+            .exclude(state=LiveSpotOrder.State.FAILED, filled_amount=0)
+            .exists()
         ):
             raise ValidationError("خرید تأییدشده برای بستن دستی در دسترس نیست.")
     if cleaned["side"] == "sell":

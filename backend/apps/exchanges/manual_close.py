@@ -20,13 +20,14 @@ SALT = "cryptosniper.manual-spot-close.v1"
 
 def close_intent(buy):
     account, market = buy.account, buy.market
+    previous = list(LiveSpotOrder.objects.filter(close_source=buy).order_by("pk"))
     if (
         buy.side != "buy"
         or buy.state != LiveSpotOrder.State.FILLED
         or buy.filled_amount <= 0
         or not buy.external_order_id
         or market.market_type != "spot"
-        or LiveSpotOrder.objects.filter(close_source=buy).exists()
+        or any(row.state != LiveSpotOrder.State.FAILED or row.filled_amount for row in previous)
     ):
         raise ValidationError("این خرید برای بستن دستیِ یکتا آماده نیست.")
     if not market.synced_at or market.synced_at < timezone.now() - timedelta(minutes=15):
@@ -56,7 +57,9 @@ def close_intent(buy):
     amount = buy.filled_amount
     validate_live_spot_intent(account, market, side="sell", amount=amount, price=price)
     return {
-        "request_key": uuid.uuid5(uuid.NAMESPACE_URL, f"cryptosniper:close:{buy.pk}"),
+        "request_key": uuid.uuid5(
+            uuid.NAMESPACE_URL, f"cryptosniper:close:{buy.pk}:{len(previous)}"
+        ),
         "close_source": buy,
         "market": market,
         "side": "sell",

@@ -242,6 +242,11 @@ urlpatterns = [
         name="exchange-account-disable",
     ),
     path(
+        "exchanges/<int:pk>/enable/",
+        exchange_views.enable_exchange_account,
+        name="exchange-account-enable",
+    ),
+    path(
         "exchanges/<int:pk>/rotate/",
         exchange_views.rotate_exchange_account,
         name="exchange-account-rotate",

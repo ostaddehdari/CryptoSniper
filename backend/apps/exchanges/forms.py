@@ -110,9 +110,9 @@ class ExchangeConnectionForm(forms.Form):
         label = cleaned.get("label", "").strip()
         if (
             exchange
-            and UserExchangeAccount.objects.filter(
-                owner=self.owner, exchange=exchange, label=label
-            ).exists()
+            and UserExchangeAccount.objects.filter(owner=self.owner, exchange=exchange, label=label)
+            .exclude(credentials_encrypted="")
+            .exists()
         ):
             self.add_error("label", "اتصالی با این نام قبلاً ساخته شده است.")
         return cleaned

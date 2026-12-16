@@ -6,6 +6,7 @@
   </div>
   {% if messages %}{% for message in messages %}<div class="s24-panel s24-notice">{{ message }}</div>{% endfor %}{% endif %}
   {% if connection_error_label %}<div class="s24-panel s24-notice" role="alert">{{ connection_error_label }}</div>{% endif %}
+  {% if account.status == 'pending' %}<div class="s24-panel s24-notice" role="status">اتصال در صف بررسی است. وضعیت این صفحه پس از همگام‌سازی به‌روز می‌شود.</div>{% endif %}
 
   <div class="s24-panel">
     <div class="s24-panel-head"><div><strong>{{ account.exchange.name }}</strong><small>{{ account.get_status_display }}</small></div><span class="s24-status">{{ account.status|upper }}</span></div>
@@ -14,7 +15,12 @@
       <form method="post" action="{% url 'exchange-account-sync' account.pk %}">{% csrf_token %}<button class="s24-button primary" type="submit">↻ همگام‌سازی واقعی</button></form>
       <form method="post" action="{% url 'exchange-account-rotate' account.pk %}">{% csrf_token %}<input type="hidden" name="return_to" value="{% url 'exchange-account-detail' account.pk %}"><button class="s24-button" type="submit">گردش رمزنگاری</button></form>
       <form method="post" action="{% url 'exchange-account-disable' account.pk %}">{% csrf_token %}<button class="s24-button" type="submit">غیرفعال‌کردن</button></form>
-      <form method="post" action="{% url 'exchange-account-revoke' account.pk %}">{% csrf_token %}<input type="hidden" name="return_to" value="{% url 'exchange-account-detail' account.pk %}"><button class="s24-button" style="color:#d54848" type="submit">حذف قطعی کلید</button></form>
+      {% endif %}
+      {% if account.status == 'disabled' and account.credentials_encrypted %}
+      <form method="post" action="{% url 'exchange-account-enable' account.pk %}">{% csrf_token %}<button class="s24-button primary" type="submit">فعال‌سازی و بررسی دوباره</button></form>
+      {% endif %}
+      {% if account.credentials_encrypted %}
+      <form method="post" action="{% url 'exchange-account-revoke' account.pk %}">{% csrf_token %}<input type="hidden" name="return_to" value="{% url 'exchange-account-detail' account.pk %}"><button class="s24-button" style="color:#d54848" type="submit">حذف اتصال و کلید</button></form>
       {% endif %}
     </div>
   </div>

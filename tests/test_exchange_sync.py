@@ -100,6 +100,39 @@ def test_add_simulator_ignores_supplied_secret_and_disable_is_immediate(
 
 
 @pytest.mark.django_db
+def test_disabled_connection_can_reenable_and_revoked_label_can_be_reused(
+    client, django_user_model, monkeypatch
+):
+    owner = django_user_model.objects.create_user(username="lifecycle-owner", password="safe-pass")
+    account = create_simulator_account(owner, label="اتصال اصلی")
+    queued = []
+    monkeypatch.setattr(
+        "apps.exchanges.views.sync_exchange_account.apply_async",
+        lambda args, queue: queued.append((args, queue)),
+    )
+    client.force_login(owner)
+    client.post(reverse("exchange-account-disable", args=[account.pk]))
+    assert "اتصال اصلی" in client.get(reverse("exchange-center")).content.decode()
+    response = client.post(reverse("exchange-account-enable", args=[account.pk]))
+    assert response.status_code == 302 and queued == [([account.pk], "maintenance")]
+    account.refresh_from_db()
+    assert account.status == "pending" and not account.trading_enabled
+
+    delete = reverse("exchange-account-revoke", args=[account.pk])
+    blocked = client.post(
+        delete, {"return_to": reverse("exchange-account-detail", args=[account.pk])}
+    )
+    assert blocked.status_code == 302 and "step-up" in blocked.url
+    assert client.post(reverse("security-step-up"), {"password": "safe-pass"}).status_code == 302
+    assert client.post(delete).status_code == 302
+    account.refresh_from_db()
+    assert account.status == "disabled" and account.credentials_encrypted == ""
+    assert "اتصال اصلی" not in client.get(reverse("exchange-center")).content.decode()
+    replacement = create_simulator_account(owner, label="اتصال اصلی")
+    assert replacement.pk != account.pk
+
+
+@pytest.mark.django_db
 def test_account_creation_never_echoes_database_row_on_integrity_error(client, django_user_model):
     owner = django_user_model.objects.create_user(username="account-db-error")
     client.force_login(owner)

@@ -5,12 +5,12 @@
 set -Eeuo pipefail
 umask 077
 
-RELEASE_TAG='stage31-candidate-2a7e546a614f'
-ZIP_NAME='CryptoSniper-Stage31-2a7e546a614f.zip'
+RELEASE_TAG='stage31-candidate-8652e1f22f35'
+ZIP_NAME='CryptoSniper-Stage31-8652e1f22f35.zip'
 INSTALLER_NAME='cryptosniper-stage31-run.sh'
-ZIP_SHA256='fe0081094bc5d3afec642ff92c38d65cc548899f05e82ac5d2c6595eef840fdb'
-INSTALLER_SHA256='2032a28b6c2a5cadfa426911d8b51f46e36838b9f09ff8ab3489b49f748b6fd2'
-SOURCE_COMMIT='2a7e546a614f77a9a98ab2860c1affb395886679'
+ZIP_SHA256='5975f94af4e0951ab774746c5e03476a44d07c541c1d2ab4f912edc8e3082c48'
+INSTALLER_SHA256='02234a7ab9d191cd5ff77c1437b231237ea4216f7ee1bfeb6dcd4a2269f54fae'
+SOURCE_COMMIT='8652e1f22f3512a9b61eed5586959a290e7fb75f'
 RELEASE_BASE="https://github.com/ostaddehdari/CryptoSniper/releases/download/$RELEASE_TAG"
 MODE="${1:-install}"
 if [[ "$MODE" != 'install' && "$MODE" != '--check' ]]; then

@@ -1191,6 +1191,8 @@
       "in_progress_works": ["S31-W01", "S31-W02", "S31-W03", "S31-W04", "S31-W05"],
       "checks": [
         {"name": "Ruff, JavaScript syntax, staged diff for new source", "status": "passed"},
+        {"name": "Automated source CI for installed SHA 8652e1f22f35", "status": "passed", "run_id": 49911556455},
+        {"name": "VPS installation with pinned source, Live off, services and public readiness", "status": "passed", "run_id": 49912041844},
         {"name": "Stage31 behavioral, provider, browser and sandbox acceptance", "status": "deferred_by_owner"}
       ],
       "blockers": [
@@ -1198,7 +1200,7 @@
         "Nobitex API cannot attest Spot permission and withdrawal prohibition with the current adapter; provider acceptance evidence is empty and Live remains locked.",
         "W03 new buy does not automatically attach SL/TP; Market is preview only and manual sell is Limit with no fill guarantee.",
         "W04 charts are bounded to eight; W05 GSAP and visual/browser acceptance are outstanding.",
-        "User deferred tests. No PostgreSQL/Redis, provider sandbox, browser or VPS verification on this branch."
+        "User deferred manual behavioral/provider/browser acceptance; server installation and operational health passed, but Nobitex sandbox and real orders remain unverified."
       ],
       "implementation": "Source now includes explicit external coverage and chart, software stop/trailing with fail-closed external sell conflict and exit receipt readback, fresh managed balances/metadata, signed Spot Limit entry and manual/scheduled close, live open/partial order reconciliation, per-exchange BTC quotes, traceable valuation, bounded open-trade charts, and estimated Fixed Loss/fees. These changes are not operational acceptance."
     }

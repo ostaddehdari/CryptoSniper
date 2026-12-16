@@ -203,6 +203,12 @@ class Stage24ManagedSourceUpgradeTests(unittest.TestCase):
             self.assertIn(f"STAGE24_{label}_SOURCE_COMMIT={commit}", installer)
             self.assertIn(f"os.environ['STAGE24_{label}_SOURCE_COMMIT']", installer)
 
+        self.assertIn(
+            "PREVIOUS_S31_APIKEY_SOURCE_COMMIT=78798d637c44e68fe6da63a2526dfcee77f637b8",
+            installer,
+        )
+        self.assertIn("os.environ['PREVIOUS_S31_APIKEY_SOURCE_COMMIT']", installer)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -69,7 +69,11 @@ def validate_live_spot_intent(account, market, *, side, amount, price):
         raise ValidationError("ارزش سفارش از Min Notional صرافی کمتر است.")
 
     asset_id = market.quote_asset_id if side == "buy" else market.base_asset_id
-    balance = account.balance_snapshots.filter(asset_id=asset_id).order_by("-captured_at").first()
+    balance = (
+        account.balance_snapshots.filter(asset_id=asset_id, wallet_scope="spot")
+        .order_by("-captured_at")
+        .first()
+    )
     if not balance or balance.captured_at < timezone.now() - timedelta(minutes=15):
         raise ValidationError("موجودی تازه نیست؛ ابتدا حساب صرافی را همگام‌سازی کنید.")
     if side == "buy":
@@ -105,6 +109,22 @@ def queue_live_spot_order(owner, account, cleaned):
         price=cleaned["price"],
     )
     source = cleaned.get("close_source")
+    external_policy = cleaned.get("external_policy")
+    if external_policy is not None:
+        from apps.operations.models import ExternalTradePolicy
+
+        external_policy = ExternalTradePolicy.objects.select_for_update().get(
+            pk=external_policy.pk, observation__account=account
+        )
+        if (
+            source is not None
+            or cleaned["side"] != "sell"
+            or external_policy.state != ExternalTradePolicy.State.ACTIVE
+            or external_policy.market_id != market.pk
+            or external_policy.remaining_amount != amount
+            or external_policy.exit_order_id is not None
+        ):
+            raise ValidationError("سفارش خروج با سیاست این معامله هم‌خوان نیست.")
     if source is not None:
         source = LiveSpotOrder.objects.select_for_update().get(pk=source.pk, owner=owner)
         if (
@@ -135,11 +155,13 @@ def queue_live_spot_order(owner, account, cleaned):
                 observation__account=account,
                 market__base_asset_id=market.base_asset_id,
                 state=ExternalTradePolicy.State.ACTIVE,
-            ).values_list("remaining_amount", flat=True),
+            )
+            .exclude(pk=external_policy.pk if external_policy else None)
+            .values_list("remaining_amount", flat=True),
             Decimal("0"),
         )
         balance = (
-            account.balance_snapshots.filter(asset_id=market.base_asset_id)
+            account.balance_snapshots.filter(asset_id=market.base_asset_id, wallet_scope="spot")
             .order_by("-captured_at")
             .first()
         )

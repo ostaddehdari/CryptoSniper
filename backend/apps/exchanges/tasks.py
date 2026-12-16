@@ -4,6 +4,7 @@ from celery import shared_task
 
 from .live_orders import execute_live_spot_order
 from .models import LiveSpotOrder, UserExchangeAccount
+from .services import refresh_managed_balances
 from .services import sync_exchange_account as run_sync
 
 logger = logging.getLogger(__name__)
@@ -41,3 +42,24 @@ def dispatch_pending_live_spot_orders():
         execute_live_spot_order(order_id)
         processed += 1
     return {"processed": processed}
+
+
+@shared_task(name="exchanges.refresh_managed_balances", acks_late=True, time_limit=90)
+def refresh_managed_account_balances():
+    """Read inventory needed for software exits; a failure leaves the old data stale."""
+    from apps.operations.models import ExternalTradePolicy
+
+    candidates = list(
+        ExternalTradePolicy.objects.filter(state=ExternalTradePolicy.State.ACTIVE)
+        .order_by("updated_at")
+        .values_list("observation__account_id", flat=True)[:100]
+    )
+    ids = list(dict.fromkeys(candidates))[:10]
+    refreshed = 0
+    for account_id in ids:
+        try:
+            refreshed += refresh_managed_balances(account_id) == "refreshed"
+        except Exception:
+            # Never turn a failed read into a fresh balance or an automatic sell.
+            logger.warning("Managed balance refresh failed", extra={"account_id": account_id})
+    return {"accounts": len(ids), "refreshed": refreshed}

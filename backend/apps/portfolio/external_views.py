@@ -9,6 +9,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from apps.accounts.security import step_up_required
+from apps.exchanges.adapters import AdapterError
 from apps.exchanges.models import ExchangeMarket
 from apps.operations.models import ExternalObservation, ExternalTradePolicy
 
@@ -155,7 +156,7 @@ def manage(request, pk):
             "مدیریت معامله خارجی فعال شد؛ خروج فقط از مسیر امن Live Spot "
             "و بدون برداشت انجام می‌شود.",
         )
-    except ValidationError as error:
+    except (ValidationError, AdapterError) as error:
         messages.error(request, "؛ ".join(getattr(error, "messages", [str(error)])))
     return redirect("external-detail", pk=pk)
 

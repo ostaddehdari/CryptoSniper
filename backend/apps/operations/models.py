@@ -74,6 +74,7 @@ class ExternalTradePolicy(models.Model):
     class State(models.TextChoices):
         ACTIVE = "active", "فعال"
         EXIT_SUBMITTED = "exit_submitted", "خروج ارسال شده"
+        CLOSED = "closed", "خروج اجرا شده"
         DISABLED = "disabled", "غیرفعال"
         ERROR = "error", "خطا"
 

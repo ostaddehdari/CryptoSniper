@@ -8,8 +8,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.audit import record_audit
-from apps.exchanges.adapters import AdapterError, get_adapter
-from apps.exchanges.live_orders import queue_live_spot_order
+from apps.exchanges.adapters import AdapterError, OrderStatus, get_adapter
+from apps.exchanges.live_orders import _validate_receipt, queue_live_spot_order
 from apps.exchanges.security import get_account_credentials
 from apps.exchanges.tasks import live_spot_order
 from apps.operations.models import ExternalObservation, ExternalTradePolicy, WorkerHeartbeat
@@ -44,6 +44,13 @@ def apply_external_policy(owner, observation_id, data):
     ):
         raise ValidationError("حساب برای مدیریت Live ایمن و مجاز نیست.")
     require_approved_live_spot_provider(account)
+    # Existing provider TP sells are not owned by this application. Never adopt
+    # stock already reserved in a provider order or cancel an unrelated order.
+    adapter = get_adapter(
+        account.exchange.adapter_code,
+        credentials=get_account_credentials(account),
+        environment=account.environment,
+    )
     observed = normalized_external(item)
     if not observed["manageable"] or item.kind not in {"fill", "history", "order"}:
         raise ValidationError("خرید اجراشده با Entry و حجم معتبر برای واگذاری لازم است.")
@@ -62,6 +69,13 @@ def apply_external_policy(owner, observation_id, data):
         or (market.amount_step and amount % market.amount_step)
     ):
         raise ValidationError("بازار، Entry یا حجم با اجرای تأییدشده سازگار نیست.")
+    if any(
+        row.symbol.upper() == market.symbol.upper() and row.side.lower() == "sell"
+        for row in adapter.fetch_open_orders()
+    ):
+        raise ValidationError(
+            "برای این بازار فروش باز در صرافی وجود دارد؛ پیش از واگذاری آن را دستی بررسی کنید."
+        )
     entry = data["entry_price"]
     if (
         data.get("stop_loss") is None
@@ -73,7 +87,7 @@ def apply_external_policy(owner, observation_id, data):
     # Serialize reservations for all observations of this account. A separate
     # observed fill must not claim units already managed by another policy.
     balance = (
-        account.balance_snapshots.filter(asset_id=market.base_asset_id)
+        account.balance_snapshots.filter(asset_id=market.base_asset_id, wallet_scope="spot")
         .order_by("-captured_at")
         .first()
     )
@@ -224,6 +238,14 @@ def monitor_policy(policy_id):
             else:
                 policy.save(update_fields=("last_feed_at", "updated_at"))
             return "monitored"
+        if any(
+            row.symbol.upper() == policy.market.symbol.upper() and row.side.lower() == "sell"
+            for row in adapter.fetch_open_orders()
+        ):
+            policy.state = ExternalTradePolicy.State.ERROR
+            policy.version += 1
+            policy.save(update_fields=("state", "version", "last_feed_at", "updated_at"))
+            return "external_sell_conflict"
         step = policy.market.price_step
         exit_price = price
         if step and step > 0:
@@ -237,6 +259,7 @@ def monitor_policy(policy_id):
                 "side": "sell",
                 "amount": policy.remaining_amount,
                 "price": exit_price,
+                "external_policy": policy,
             },
         )
         policy.exit_order = order
@@ -258,11 +281,11 @@ def monitor_policy(policy_id):
 
 
 def monitor_active_external_trades():
-    outcomes = {"monitored": 0, "submitted": 0, "errors": 0}
+    outcomes = {"monitored": 0, "submitted": 0, "reconciled": 0, "errors": 0}
     ids = list(
         ExternalTradePolicy.objects.filter(state=ExternalTradePolicy.State.ACTIVE)
         .order_by("updated_at")
-        .values_list("pk", flat=True)[:50]
+        .values_list("pk", flat=True)[:10]
     )
     for policy_id in ids:
         try:
@@ -273,4 +296,91 @@ def monitor_active_external_trades():
                 outcomes["monitored"] += 1
         except (AdapterError, ValidationError, ValueError, ArithmeticError, OSError, TimeoutError):
             outcomes["errors"] += 1
+    for policy_id in (
+        ExternalTradePolicy.objects.filter(state=ExternalTradePolicy.State.EXIT_SUBMITTED)
+        .order_by("updated_at")
+        .values_list("pk", flat=True)[:10]
+    ):
+        try:
+            outcomes["reconciled"] += reconcile_external_exit(policy_id) == "reconciled"
+        except (AdapterError, ValidationError, ValueError, ArithmeticError, OSError, TimeoutError):
+            outcomes["errors"] += 1
     return outcomes
+
+
+def reconcile_external_exit(policy_id):
+    """Read back the single durable exit; never create another sell after ambiguity."""
+    from apps.exchanges.live_orders import reconcile_live_spot_order
+    from apps.exchanges.models import LiveSpotOrder, UserExchangeAccount
+    from apps.operations.recovery import raise_issue
+
+    policy = ExternalTradePolicy.objects.select_related(
+        "observation__account__exchange", "market", "exit_order"
+    ).get(pk=policy_id)
+    if policy.state != ExternalTradePolicy.State.EXIT_SUBMITTED or not policy.exit_order_id:
+        return "unchanged"
+    order = policy.exit_order
+    if order.state in (LiveSpotOrder.State.SUBMITTING, LiveSpotOrder.State.UNCERTAIN):
+        reconcile_live_spot_order(order.pk)
+        order.refresh_from_db()
+    if order.state in (
+        LiveSpotOrder.State.PENDING,
+        LiveSpotOrder.State.SUBMITTING,
+        LiveSpotOrder.State.UNCERTAIN,
+    ):
+        return "pending"
+    if order.state in (
+        LiveSpotOrder.State.OPEN,
+        LiveSpotOrder.State.PARTIAL,
+        LiveSpotOrder.State.FILLED,
+    ):
+        if not order.external_order_id:
+            raise_issue(order.account_id, f"external-exit:{policy.pk}", "missing_exit_id")
+            return "discrepancy"
+        adapter = get_adapter(
+            order.account.exchange.adapter_code,
+            credentials=get_account_credentials(order.account),
+            environment=order.account.environment,
+        )
+        receipt = adapter.fetch_order(order.external_order_id)
+        _validate_receipt(order, receipt)
+        mapped = {
+            OrderStatus.OPEN: LiveSpotOrder.State.OPEN,
+            OrderStatus.PARTIAL: LiveSpotOrder.State.PARTIAL,
+            OrderStatus.FILLED: LiveSpotOrder.State.FILLED,
+            OrderStatus.CANCELLED: LiveSpotOrder.State.CANCELLED,
+        }[receipt.status]
+    elif order.state in (LiveSpotOrder.State.FAILED, LiveSpotOrder.State.CANCELLED):
+        receipt, mapped = None, order.state
+    else:
+        return "pending"
+    with transaction.atomic():
+        UserExchangeAccount.objects.select_for_update().get(pk=order.account_id)
+        policy = ExternalTradePolicy.objects.select_for_update().get(pk=policy_id)
+        locked = LiveSpotOrder.objects.select_for_update().get(pk=order.pk)
+        if (
+            policy.state != ExternalTradePolicy.State.EXIT_SUBMITTED
+            or policy.exit_order_id != order.pk
+        ):
+            return "unchanged"
+        if receipt:
+            if receipt.filled_amount < locked.filled_amount:
+                raise_issue(order.account_id, f"external-exit:{policy.pk}", "fill_decreased")
+                return "discrepancy"
+            locked.filled_amount = receipt.filled_amount
+            locked.average_price = receipt.average_price
+            locked.state = mapped
+            locked.save(update_fields=("filled_amount", "average_price", "state", "updated_at"))
+        if mapped == LiveSpotOrder.State.FILLED:
+            policy.state = ExternalTradePolicy.State.CLOSED
+        elif mapped in (LiveSpotOrder.State.FAILED, LiveSpotOrder.State.CANCELLED):
+            # A cancelled order can be partially filled. Explicit re-adoption requires
+            # a fresh balance and owner decision; no replacement sell is submitted.
+            policy.state = ExternalTradePolicy.State.ERROR
+            raise_issue(order.account_id, f"external-exit:{policy.pk}", "exit_incomplete")
+        else:
+            policy.save(update_fields=("updated_at",))
+            return "pending"
+        policy.version += 1
+        policy.save(update_fields=("state", "version", "updated_at"))
+    return "reconciled"

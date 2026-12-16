@@ -1,7 +1,9 @@
+from datetime import timedelta
 from decimal import Decimal
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 
 from apps.exchanges.models import ExchangeMarket
 
@@ -89,6 +91,10 @@ class ExternalTradePolicyForm(forms.Form):
         if any(value is None or value <= 0 for value in required):
             return data
         entry = data["entry_price"]
+        if entry != normalized["entry"]:
+            self.add_error(
+                "entry_price", "Entry باید با قیمت اجرای تأییدشدهٔ همین مشاهده برابر باشد."
+            )
         targets = [data["tp1"]]
         if data.get("tp2") is not None:
             targets.append(data["tp2"])
@@ -110,6 +116,8 @@ class ExternalTradePolicyForm(forms.Form):
         if data.get("trailing_enabled") and trigger > len(targets):
             self.add_error("trailing_trigger", "TP شروع Trailing در این معامله تعریف نشده است.")
         amount = data["remaining_amount"]
+        if amount > normalized["amount"]:
+            self.add_error("remaining_amount", "حجم نمی‌تواند از مقدار اجرای مشاهده‌شده بیشتر باشد.")
         if market.amount_step and amount % market.amount_step:
             self.add_error("remaining_amount", "حجم با Lot Step صرافی سازگار نیست.")
         if market.min_amount and amount < market.min_amount:
@@ -119,7 +127,11 @@ class ExternalTradePolicyForm(forms.Form):
             .order_by("-captured_at")
             .first()
         )
-        if not latest or latest.free_balance < amount:
+        if (
+            not latest
+            or latest.captured_at < timezone.now() - timedelta(minutes=15)
+            or latest.free_balance < amount
+        ):
             self.add_error(
                 "remaining_amount",
                 "موجودی آزاد تازه برای این حجم کافی نیست؛ ابتدا حساب را همگام کنید.",

@@ -1,3 +1,4 @@
+from decimal import Decimal
 from time import perf_counter
 
 from django.contrib.auth.decorators import login_required
@@ -43,6 +44,14 @@ def dashboard_context(user, params):
         .order_by("-created_at"),
     )
     balances, cache_ok = balances_for(accounts, user.base_currency)
+    usdt_rows = [
+        row
+        for card in balances
+        for row in card["rows"]
+        if row["asset"] == "USDT" and row["wallet"] == "spot" and not row["stale"]
+    ]
+    usdt_total_known = sum((row["available"] for row in usdt_rows), Decimal("0"))
+    usdt_unknown = len(accounts) - len(usdt_rows)
     btc_by_exchange = {
         market.exchange_id: market
         for market in ExchangeMarket.objects.filter(
@@ -73,6 +82,26 @@ def dashboard_context(user, params):
         .select_related("observation__account", "market", "exit_order")
         .order_by("-updated_at")[:8]
     )
+    chart_rows = [
+        {
+            "market": policy.market,
+            "external_id": policy.observation_id,
+            "label": policy.observation.account.label,
+            "coverage": coverage_for(policy),
+        }
+        for policy in managed[:4]
+    ]
+    chart_rows.extend(
+        {
+            "market": trade.market,
+            "trade_id": trade.pk,
+            "label": trade.account.label,
+            "state": trade.get_state_display(),
+        }
+        for trade in summary["trades"][:12]
+        if trade.state in {"open", "partially_filled", "uncertain"} and trade.stats["remaining"] > 0
+    )
+    chart_rows = chart_rows[:8]
     signals = Signal.objects.filter(owner=user).select_related("source")
     if selected:
         signals = signals.filter(exchange_account_id=selected)
@@ -80,11 +109,13 @@ def dashboard_context(user, params):
         **summary,
         "accounts": all_accounts,
         "account_cards": balances,
+        "usdt_total_known": usdt_total_known,
+        "usdt_unknown": usdt_unknown,
         "btc_quotes": btc_quotes,
         "managed_positions": [
             {"policy": policy, "coverage": coverage_for(policy)} for policy in managed
         ],
-        "chart_position": managed[0] if managed else None,
+        "chart_rows": chart_rows,
         "selected_account": selected,
         "recent_trades": summary["trades"][:6],
         "live_orders": list(

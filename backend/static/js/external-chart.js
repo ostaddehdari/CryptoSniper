@@ -12,7 +12,8 @@
         const current = ++requestId;
         const url = new URL(root.dataset.externalChartUrl, window.location.origin);
         url.searchParams.set("market", root.dataset.marketId);
-        url.searchParams.set("external", root.dataset.observationId);
+        if (root.dataset.observationId) url.searchParams.set("external", root.dataset.observationId);
+        if (root.dataset.tradeId) url.searchParams.set("trade", root.dataset.tradeId);
         url.searchParams.set("interval", interval.value);
         url.searchParams.set("bars", "180");
         status.textContent = "در حال دریافت نمودار صرافی…";

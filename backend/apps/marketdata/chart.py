@@ -126,9 +126,9 @@ def _signal_overlay(user, signal_id, candles):
     }
 
 
-def _trade_overlay(user, trade_id):
+def _trade_overlay(user, trade_id, market_id):
     trade = (
-        Trade.objects.filter(owner=user, pk=trade_id)
+        Trade.objects.filter(owner=user, pk=trade_id, market_id=market_id)
         .select_related("market", "protection")
         .prefetch_related("targets")
         .first()
@@ -180,7 +180,7 @@ def _trade_overlay(user, trade_id):
     }
 
 
-def _external_overlay(user, observation_id):
+def _external_overlay(user, observation_id, market_id):
     observation = (
         ExternalObservation.objects.filter(account__owner=user, pk=observation_id)
         .select_related("account__exchange")
@@ -189,6 +189,8 @@ def _external_overlay(user, observation_id):
     if not observation:
         return None
     policy = ExternalTradePolicy.objects.filter(observation=observation).first()
+    if policy and policy.market_id != market_id:
+        return None
     payload = observation.payload if isinstance(observation.payload, dict) else {}
     levels = []
     markers = [
@@ -325,9 +327,9 @@ def api_chart(request):
     if request.GET.get("signal"):
         overlay = _signal_overlay(request.user, request.GET["signal"], candles)
     elif request.GET.get("trade"):
-        overlay = _trade_overlay(request.user, request.GET["trade"])
+        overlay = _trade_overlay(request.user, request.GET["trade"], market.pk)
     elif request.GET.get("external"):
-        overlay = _external_overlay(request.user, request.GET["external"])
+        overlay = _external_overlay(request.user, request.GET["external"], market.pk)
 
     return JsonResponse(
         {

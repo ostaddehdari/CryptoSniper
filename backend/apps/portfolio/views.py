@@ -10,7 +10,7 @@ from django.views.decorators.http import require_GET
 
 from apps.accounts.security import session_api_required
 from apps.alerts.models import Notification, PriceAlert
-from apps.exchanges.models import UserExchangeAccount
+from apps.exchanges.models import LiveSpotOrder, UserExchangeAccount
 from apps.operations.models import ExternalObservation
 from apps.signals.models import Signal
 
@@ -49,6 +49,11 @@ def dashboard_context(user, params):
         "account_cards": balances,
         "selected_account": selected,
         "recent_trades": summary["trades"][:6],
+        "live_orders": list(
+            LiveSpotOrder.objects.filter(owner=user, account_id__in=[a.pk for a in accounts])
+            .select_related("account__exchange", "market")
+            .order_by("-created_at")[:8]
+        ),
         "active_signals": signals.filter(
             status__in=["new", "parsed", "needs_review", "approved"]
         ).count(),

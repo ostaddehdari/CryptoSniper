@@ -243,6 +243,11 @@ CELERY_BEAT_SCHEDULE["managed-spot-balances"] = {
     "schedule": 120.0,
     "options": {"queue": "maintenance", "expires": 100},
 }
+CELERY_BEAT_SCHEDULE["live-spot-receipts"] = {
+    "task": "exchanges.reconcile_active_live_spot",
+    "schedule": 20.0,
+    "options": {"queue": "maintenance", "expires": 18},
+}
 
 LOGGING = {
     "version": 1,

@@ -56,6 +56,14 @@ def validate_live_spot_intent(account, market, *, side, amount, price):
         raise ValidationError("بازار Spot فعال متعلق به همین اتصال لازم است.")
     if not market.amount_step or market.amount_step <= 0:
         raise ValidationError("Lot Step بازار همگام نشده است.")
+    if not market.price_step or market.price_step <= 0:
+        raise ValidationError("Tick Size بازار همگام نشده است.")
+    if not market.min_notional or market.min_notional <= 0:
+        raise ValidationError("Min Notional بازار همگام نشده است.")
+    if market.taker_fee is None or not Decimal("0") <= market.taker_fee < Decimal("1"):
+        raise ValidationError("کارمزد بازار مشخص نیست؛ ابتدا حساب را همگام‌سازی کنید.")
+    if not market.synced_at or market.synced_at < timezone.now() - timedelta(minutes=15):
+        raise ValidationError("قواعد بازار تازه نیست؛ ابتدا حساب را همگام‌سازی کنید.")
     if amount % market.amount_step:
         raise ValidationError("مقدار سفارش با Lot Step صرافی سازگار نیست.")
     if market.price_step and price % market.price_step:
@@ -77,8 +85,7 @@ def validate_live_spot_intent(account, market, *, side, amount, price):
     if not balance or balance.captured_at < timezone.now() - timedelta(minutes=15):
         raise ValidationError("موجودی تازه نیست؛ ابتدا حساب صرافی را همگام‌سازی کنید.")
     if side == "buy":
-        fee_rate = market.taker_fee or Decimal("0")
-        required = notional * (Decimal("1") + fee_rate)
+        required = notional * (Decimal("1") + market.taker_fee)
     else:
         required = amount
     if balance.free_balance < required:
@@ -336,7 +343,7 @@ def execute_live_spot_order(order_id):
 
 
 def reconcile_live_spot_order(order_id):
-    """Observe an uncertain order without ever submitting or cancelling it.
+    """Observe a durable order without ever submitting or cancelling it.
 
     A missing order in the open-order list is not proof that it was rejected:
     it may have filled or been cancelled while the worker was down.
@@ -345,7 +352,13 @@ def reconcile_live_spot_order(order_id):
     from apps.operations.recovery import raise_issue
 
     order = LiveSpotOrder.objects.select_related("account__exchange", "market").get(pk=order_id)
-    if order.state not in {LiveSpotOrder.State.UNCERTAIN, LiveSpotOrder.State.SUBMITTING}:
+    observable = {
+        LiveSpotOrder.State.UNCERTAIN,
+        LiveSpotOrder.State.SUBMITTING,
+        LiveSpotOrder.State.OPEN,
+        LiveSpotOrder.State.PARTIAL,
+    }
+    if order.state not in observable:
         return "unchanged"
     key = f"live-order:{order.pk}"
     try:
@@ -370,6 +383,8 @@ def reconcile_live_spot_order(order_id):
                     return "unknown"
                 receipt = matches[0]
         _validate_receipt(order, receipt)
+        if receipt.filled_amount < order.filled_amount:
+            raise InvalidProviderResponse("provider_fill_decreased")
     except (AdapterError, ValidationError, ValueError, TypeError):
         raise_issue(order.account_id, key, "provider_receipt_unverified")
         return "discrepancy"
@@ -381,8 +396,11 @@ def reconcile_live_spot_order(order_id):
     }
     with transaction.atomic():
         locked = LiveSpotOrder.objects.select_for_update().get(pk=order_id)
-        if locked.state not in {LiveSpotOrder.State.UNCERTAIN, LiveSpotOrder.State.SUBMITTING}:
+        if locked.state not in observable:
             return "unchanged"
+        if receipt.filled_amount < locked.filled_amount:
+            raise_issue(order.account_id, key, "provider_fill_decreased")
+            return "discrepancy"
         locked.external_order_id = receipt.order_id
         locked.filled_amount = receipt.filled_amount
         locked.average_price = receipt.average_price

@@ -1,8 +1,11 @@
 import logging
+from datetime import timedelta
 
 from celery import shared_task
+from django.db.models import Q
+from django.utils import timezone
 
-from .live_orders import execute_live_spot_order
+from .live_orders import execute_live_spot_order, reconcile_live_spot_order
 from .models import LiveSpotOrder, UserExchangeAccount
 from .services import refresh_managed_balances
 from .services import sync_exchange_account as run_sync
@@ -58,8 +61,41 @@ def refresh_managed_account_balances():
     refreshed = 0
     for account_id in ids:
         try:
-            refreshed += refresh_managed_balances(account_id) == "refreshed"
+            old_market = (
+                ExternalTradePolicy.objects.filter(
+                    observation__account_id=account_id, state=ExternalTradePolicy.State.ACTIVE
+                )
+                .filter(
+                    Q(market__synced_at__lt=timezone.now() - timedelta(minutes=10))
+                    | Q(market__synced_at__isnull=True)
+                )
+                .exists()
+            )
+            if old_market:
+                run_sync(UserExchangeAccount.objects.get(pk=account_id))
+                refreshed += 1
+            else:
+                refreshed += refresh_managed_balances(account_id) == "refreshed"
         except Exception:
             # Never turn a failed read into a fresh balance or an automatic sell.
             logger.warning("Managed balance refresh failed", extra={"account_id": account_id})
     return {"accounts": len(ids), "refreshed": refreshed}
+
+
+@shared_task(name="exchanges.reconcile_active_live_spot", acks_late=True, time_limit=45)
+def reconcile_active_live_spot():
+    """Read fills for open/partial/uncertain orders, never retry a provider write."""
+    ids = list(
+        LiveSpotOrder.objects.filter(state__in=("open", "partial", "uncertain", "submitting"))
+        .order_by("updated_at")
+        .values_list("pk", flat=True)[:10]
+    )
+    outcomes = {"observed": 0, "unresolved": 0}
+    for order_id in ids:
+        try:
+            outcome = reconcile_live_spot_order(order_id)
+            outcomes["observed" if outcome == "recovered" else "unresolved"] += 1
+        except Exception:
+            logger.warning("Live Spot receipt read failed", extra={"order_id": order_id})
+            outcomes["unresolved"] += 1
+    return outcomes

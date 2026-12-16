@@ -5,4 +5,4 @@
 <div id="dashboard-panels" data-refresh-url="{% url 'dashboard-fragment' %}?{{ request.GET.urlencode }}" aria-busy="true"><div class="dashboard-skeleton" aria-label="در حال بارگذاری"><span></span><span></span><span></span></div></div>
 <noscript><p><a href="{% url 'dashboard-fragment' %}?{{ request.GET.urlencode }}">نمایش اطلاعات حساب بدون JavaScript</a></p></noscript>
 <section class="panel"><div class="panel-heading"><h2>وضعیت زیرساخت</h2><a href="{% url 'operations' %}" class="inline-link">مرکز عملیات ←</a></div><div hx-get="{% url 'system-status' %}" hx-trigger="load, every 30s" hx-swap="innerHTML"><p class="muted">در حال بررسی سرویس‌ها…</p></div></section>
-<script src="{% static 'js/dashboard.js' %}" defer></script>{% endblock %}
+<script src="{% static 'js/spot-chart.js' %}" defer></script><script src="{% static 'js/external-chart.js' %}" defer></script><script src="{% static 'js/dashboard.js' %}" defer></script>{% endblock %}

@@ -20,6 +20,17 @@
   const trailing = root.querySelector("[name=percentage_trailing]");
   const trigger = root.querySelector("[name=trailing_trigger]");
   const trailingDistance = root.querySelector("[name=trailing_distance]");
+  const chart = document.querySelector("[data-manual-chart]");
+  const chartStatus = document.querySelector("[data-manual-chart-status]");
+  const chartInterval = document.querySelector("[data-manual-chart-interval]");
+  let chartRequest = 0;
+  let contextRequest = 0;
+  let chartPayload = null;
+  let context = null;
+  const fixedLoss = root.querySelector("[data-fixed-loss]");
+  const applyFixedLoss = root.querySelector("[data-apply-fixed-loss]");
+  const feePreview = root.querySelector("[data-fee-preview]");
+  const capital = form?.elements.namedItem("capital");
   if (!account || !market) return;
 
   const options = [...market.options].filter(o => o.value).map(o => ({
@@ -98,8 +109,88 @@
     renderResults();
   }
 
+  function drawChart(payload) {
+    chartPayload = payload;
+    const levels = [["Entry", entry?.value, "entry"], ["SL", form?.elements.namedItem("stop_loss")?.value, "sl"],
+      ...["tp1", "tp2", "tp3"].map(name => [name.toUpperCase(), form?.elements.namedItem(name)?.value, "tp"])]
+      .filter(([, value]) => Number.isFinite(Number(value)) && Number(value) > 0)
+      .map(([label, price, kind]) => ({label, price, kind}));
+    window.CryptoSniperChart?.render(chart, chartStatus, payload, levels);
+  }
+
+  function previewFees() {
+    if (!feePreview) return;
+    const price = Number(entry?.value), stop = Number(form?.elements.namedItem("stop_loss")?.value);
+    const cash = Number(capital?.value), fee = Number(context?.market?.taker_fee);
+    const step = Number(context?.market?.lot_step);
+    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(stop) || stop <= 0 ||
+        !Number.isFinite(fee) || fee < 0 || !Number.isFinite(step) || step <= 0 ||
+        !Number.isFinite(cash) || cash <= 0) {
+      feePreview.textContent = "برای برآورد کارمزد و حجم، قیمت ورود، SL، سرمایه و بازار با نرخ کارمزد معلوم لازم است.";
+      return;
+    }
+    const leverage = Number(form?.elements.namedItem("leverage")?.value) || 1;
+    const units = Math.floor((cash / (1 / leverage + fee) / price) / step) * step;
+    const entryFee = units * price * fee;
+    const exitFee = units * stop * fee;
+    const loss = units * Math.abs(price - stop) + entryFee + exitFee;
+    const fmt = new Intl.NumberFormat("fa-IR", {maximumFractionDigits: 8});
+    const stale = context?.balance?.stale ? " · موجودی قدیمی؛ همگام‌سازی لازم است" : "";
+    feePreview.textContent = `حجم تقریبی ${fmt.format(units)} · کارمزد ورود ${fmt.format(entryFee)} · خروج در SL ${fmt.format(exitFee)} · زیان در SL حدود ${fmt.format(loss)} ${context?.balance?.asset || ""}${stale}. مبلغ قطعی و گام بازار در پیش‌نمایش سرور محاسبه می‌شود.`;
+  }
+
+  function setCapitalForLoss() {
+    const loss = Number(fixedLoss?.value), price = Number(entry?.value);
+    const stop = Number(form?.elements.namedItem("stop_loss")?.value);
+    const fee = Number(context?.market?.taker_fee);
+    if (!capital || !Number.isFinite(loss) || loss <= 0 || !Number.isFinite(price) || price <= 0 ||
+        !Number.isFinite(stop) || stop <= 0 || !Number.isFinite(fee) || fee < 0 ||
+        context?.market?.taker_fee == null || context?.balance?.stale || !context?.balance) {
+      feePreview.textContent = "برای محاسبه زیان، قیمت و موجودی تازه و نرخ کارمزد معلوم لازم است.";
+      return;
+    }
+    const leverage = Number(form?.elements.namedItem("leverage")?.value) || 1;
+    const riskPerNotional = Math.abs(price - stop) / price + fee * (1 + stop / price);
+    if (riskPerNotional <= 0) return;
+    const estimatedCapital = Math.floor(loss * (1 / leverage + fee) / riskPerNotional);
+    if (!Number.isSafeInteger(estimatedCapital) || estimatedCapital < 1 ||
+        estimatedCapital > Number(context.balance.free)) {
+      feePreview.textContent = "حد زیان با موجودی آزاد یا حداقل سرمایهٔ این فرم سازگار نیست.";
+      return;
+    }
+    capital.value = String(estimatedCapital);
+    previewFees();
+  }
+
+  async function refreshChart() {
+    if (!chart || !chartStatus) return;
+    const requestId = ++chartRequest;
+    if (!market.value) {
+      chartPayload = null;
+      const ctx = chart.getContext("2d");
+      ctx.clearRect(0, 0, chart.width, chart.height);
+      chartStatus.textContent = "برای نمایش نمودار، بازار را انتخاب کنید.";
+      return;
+    }
+    chartStatus.textContent = "در حال دریافت نمودار…";
+    try {
+      const url = new URL(root.dataset.chartUrl, window.location.origin);
+      url.searchParams.set("market", market.value);
+      url.searchParams.set("interval", chartInterval?.value || "5m");
+      url.searchParams.set("bars", "120");
+      const response = await fetch(url, {headers: {"Accept": "application/json"}});
+      if (!response.ok) throw new Error("chart_unavailable");
+      const payload = await response.json();
+      if (requestId === chartRequest) drawChart(payload);
+    } catch (_) {
+      if (requestId === chartRequest) chartStatus.textContent = "نمودار این بازار اکنون در دسترس نیست.";
+    }
+  }
+
   async function refresh() {
+    const requestId = ++contextRequest;
     if (!account.value || !market.value) {
+      context = null;
       hint.textContent = "ابتدا حساب و یک بازار قابل معامله را انتخاب کنید.";
       return;
     }
@@ -110,33 +201,47 @@
       url.searchParams.set("market", market.value);
       const response = await fetch(url, {headers: {"Accept":"application/json"}});
       const data = await response.json();
+      if (requestId !== contextRequest) return;
       if (!response.ok) throw new Error(data.error || "context_failed");
       const price = data.quote && !data.price_stale ? data.quote.price : "ناموجود یا قدیمی";
       if (mode?.value === "market" && entry) entry.value = data.quote && !data.price_stale ? data.quote.price : "";
+      context = data;
       const balance = data.balance?.free ?? "—";
-      hint.textContent = `قیمت فعلی: ${price} · موجودی آزاد: ${balance} ${data.balance?.asset ?? ""} · سقف اهرم: ${data.market?.max_leverage ?? "—"}×`;
+      hint.textContent = `قیمت فعلی: ${price} · موجودی آزاد: ${balance} ${data.balance?.asset ?? ""}${data.balance?.stale ? " (قدیمی)" : ""} · سقف اهرم: ${data.market?.max_leverage ?? "—"}×`;
+      previewFees();
       showDistances();
     } catch (_) {
-      hint.textContent = "دریافت اطلاعات بازار ناموفق بود؛ اتصال و همگام‌سازی حساب را بررسی کنید.";
+      if (requestId === contextRequest) {
+        context = null;
+        hint.textContent = "دریافت اطلاعات بازار ناموفق بود؛ اتصال و همگام‌سازی حساب را بررسی کنید.";
+      }
     }
   }
 
   account.addEventListener("change", () => {
+    context = null;
     if (entry) entry.value = "";
     updateMarkets();
     refresh();
+    refreshChart();
   });
   market.addEventListener("change", () => {
+    context = null;
     if (entry) entry.value = "";
     const selected = market.selectedOptions[0];
     if (search && selected?.value) search.value = selected.textContent.trim();
     refresh();
+    refreshChart();
   });
   search?.addEventListener("input", renderResults);
   search?.addEventListener("focus", renderResults);
   form?.addEventListener("input", showDistances);
+  form?.addEventListener("input", previewFees);
+  applyFixedLoss?.addEventListener("click", setCapitalForLoss);
   form?.addEventListener("change", showDistances);
   mode?.addEventListener("change", updateMode);
+  chartInterval?.addEventListener("change", refreshChart);
+  form?.addEventListener("input", () => { if (chartPayload) drawChart(chartPayload); });
   trailing?.addEventListener("change", updateTrailing);
   document.addEventListener("click", e => {
     if (results && search && !results.contains(e.target) && e.target !== search) results.hidden = true;
@@ -149,4 +254,6 @@
   showDistances();
   updateTrailing();
   updateMode();
+  refreshChart();
+  window.setInterval(() => { if (!document.hidden) refreshChart(); }, 30000);
 })();

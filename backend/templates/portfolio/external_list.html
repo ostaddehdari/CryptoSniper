@@ -28,7 +28,7 @@
         <td><a href="{% url 'external-detail' row.item.pk %}"><strong dir="ltr">{{ row.symbol|default:row.item.external_id }}</strong></a></td>
         <td>{{ row.side_label }}</td><td>{{ row.entry|default:'—' }}</td>
         <td><span class="s24-status">{% if row.item.kind == 'order' and row.item.payload.observed_open == False %}در فهرست تازهٔ سفارش‌های باز نیست؛ نتیجه نامعلوم{% else %}{{ row.status_label }}{% endif %}</span></td>
-        <td>{% if row.manageable %}نیازمند پذیرش آگاهانه{% else %}غیرقابل مدیریت{% endif %}</td>
+        <td><a href="{% url 'external-detail' row.item.pk %}">{{ row.coverage.label }}</a></td>
         <td>{{ row.amount|default:'—' }}</td>
         <td dir="ltr">{{ row.item.external_id }}</td>
         <td>{{ row.item.observed_at|date:'Y/m/d H:i:s' }}</td>

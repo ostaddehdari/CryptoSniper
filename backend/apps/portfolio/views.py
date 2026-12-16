@@ -1,3 +1,4 @@
+from decimal import Decimal
 from time import perf_counter
 
 from django.contrib.auth.decorators import login_required
@@ -7,14 +8,17 @@ from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
+from redis.exceptions import RedisError
 
 from apps.accounts.security import session_api_required
 from apps.alerts.models import Notification, PriceAlert
-from apps.exchanges.models import UserExchangeAccount
-from apps.operations.models import ExternalObservation
+from apps.exchanges.models import ExchangeMarket, LiveSpotOrder, UserExchangeAccount
+from apps.marketdata.feeds import get_quote
+from apps.operations.models import ExternalObservation, ExternalTradePolicy
 from apps.signals.models import Signal
 
 from .balances import balances_for
+from .coverage import coverage_for
 from .external_utils import normalized_external
 from .metrics import summarize, trade_queryset
 
@@ -40,6 +44,64 @@ def dashboard_context(user, params):
         .order_by("-created_at"),
     )
     balances, cache_ok = balances_for(accounts, user.base_currency)
+    usdt_rows = [
+        row
+        for card in balances
+        for row in card["rows"]
+        if row["asset"] == "USDT" and row["wallet"] == "spot" and not row["stale"]
+    ]
+    usdt_total_known = sum((row["available"] for row in usdt_rows), Decimal("0"))
+    usdt_unknown = len(accounts) - len(usdt_rows)
+    btc_by_exchange = {
+        market.exchange_id: market
+        for market in ExchangeMarket.objects.filter(
+            exchange_id__in=[a.exchange_id for a in accounts],
+            symbol="BTC/USDT",
+            market_type="spot",
+            active=True,
+        ).select_related("exchange")
+    }
+    btc_quotes = []
+    for account in accounts:
+        if account.status not in {"connected", "restricted"} or not account.permissions.get(
+            "can_read"
+        ):
+            continue
+        market = btc_by_exchange.get(account.exchange_id)
+        try:
+            quote = get_quote(market) if market else None
+        except RedisError:
+            quote = None
+            cache_ok = False
+        btc_quotes.append({"account": account, "market": market, "quote": quote})
+    managed = list(
+        ExternalTradePolicy.objects.filter(
+            observation__account_id__in=[a.pk for a in accounts],
+            state__in=(ExternalTradePolicy.State.ACTIVE, ExternalTradePolicy.State.EXIT_SUBMITTED),
+        )
+        .select_related("observation__account", "market", "exit_order")
+        .order_by("-updated_at")[:8]
+    )
+    chart_rows = [
+        {
+            "market": policy.market,
+            "external_id": policy.observation_id,
+            "label": policy.observation.account.label,
+            "coverage": coverage_for(policy),
+        }
+        for policy in managed[:4]
+    ]
+    chart_rows.extend(
+        {
+            "market": trade.market,
+            "trade_id": trade.pk,
+            "label": trade.account.label,
+            "state": trade.get_state_display(),
+        }
+        for trade in summary["trades"][:12]
+        if trade.state in {"open", "partially_filled", "uncertain"} and trade.stats["remaining"] > 0
+    )
+    chart_rows = chart_rows[:8]
     signals = Signal.objects.filter(owner=user).select_related("source")
     if selected:
         signals = signals.filter(exchange_account_id=selected)
@@ -47,8 +109,20 @@ def dashboard_context(user, params):
         **summary,
         "accounts": all_accounts,
         "account_cards": balances,
+        "usdt_total_known": usdt_total_known,
+        "usdt_unknown": usdt_unknown,
+        "btc_quotes": btc_quotes,
+        "managed_positions": [
+            {"policy": policy, "coverage": coverage_for(policy)} for policy in managed
+        ],
+        "chart_rows": chart_rows,
         "selected_account": selected,
         "recent_trades": summary["trades"][:6],
+        "live_orders": list(
+            LiveSpotOrder.objects.filter(owner=user, account_id__in=[a.pk for a in accounts])
+            .select_related("account__exchange", "market")
+            .order_by("-created_at")[:8]
+        ),
         "active_signals": signals.filter(
             status__in=["new", "parsed", "needs_review", "approved"]
         ).count(),
@@ -133,6 +207,17 @@ def api_dashboard(request):
                     "balances": c["rows"],
                 }
                 for c in data["account_cards"]
+            ],
+            "btc_quotes": [
+                {
+                    "account_id": row["account"].pk,
+                    "market_id": row["market"].pk if row["market"] else None,
+                    "price": row["quote"]["price"] if row["quote"] else None,
+                    "source": row["quote"]["source"] if row["quote"] else None,
+                    "observed_at": row["quote"]["observed_at"] if row["quote"] else None,
+                    "stale": row["quote"] is None or row["quote"]["stale"],
+                }
+                for row in data["btc_quotes"]
             ],
             "build_ms": data["build_ms"],
         }

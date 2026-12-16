@@ -1,8 +1,10 @@
 """Authenticated, owner-scoped input context; market prices are display-only."""
 
+from datetime import timedelta
 from decimal import Decimal
 
 from django.http import JsonResponse
+from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
@@ -39,7 +41,9 @@ def manual_context(request):
         return JsonResponse({"error": "بازار حساب مجاز نیست."}, status=404)
     quote = get_quote(market)
     balance = (
-        BalanceSnapshot.objects.filter(exchange_account=account, asset=market.quote_asset)
+        BalanceSnapshot.objects.filter(
+            exchange_account=account, asset=market.quote_asset, wallet_scope="spot"
+        )
         .order_by("-captured_at")
         .first()
     )
@@ -69,6 +73,8 @@ def manual_context(request):
                 "tick_size": str(market.price_step) if market.price_step else None,
                 "lot_step": str(market.amount_step) if market.amount_step else None,
                 "max_leverage": str(market.max_leverage),
+                "taker_fee": str(market.taker_fee) if market.taker_fee is not None else None,
+                "min_notional": str(market.min_notional) if market.min_notional else None,
             },
             "quote": quote,
             "price_stale": quote is None or quote["stale"],
@@ -77,6 +83,7 @@ def manual_context(request):
                     "free": str(balance.free_balance),
                     "asset": market.quote_asset.symbol,
                     "captured_at": balance.captured_at.isoformat(),
+                    "stale": balance.captured_at < timezone.now() - timedelta(minutes=15),
                 }
                 if balance
                 else None

@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import F, Sum
 from django.utils import timezone
 
 from apps.trading.boundary import require_approved_live_spot_provider
@@ -55,6 +56,14 @@ def validate_live_spot_intent(account, market, *, side, amount, price):
         raise ValidationError("بازار Spot فعال متعلق به همین اتصال لازم است.")
     if not market.amount_step or market.amount_step <= 0:
         raise ValidationError("Lot Step بازار همگام نشده است.")
+    if not market.price_step or market.price_step <= 0:
+        raise ValidationError("Tick Size بازار همگام نشده است.")
+    if not market.min_notional or market.min_notional <= 0:
+        raise ValidationError("Min Notional بازار همگام نشده است.")
+    if market.taker_fee is None or not Decimal("0") <= market.taker_fee < Decimal("1"):
+        raise ValidationError("کارمزد بازار مشخص نیست؛ ابتدا حساب را همگام‌سازی کنید.")
+    if not market.synced_at or market.synced_at < timezone.now() - timedelta(minutes=15):
+        raise ValidationError("قواعد بازار تازه نیست؛ ابتدا حساب را همگام‌سازی کنید.")
     if amount % market.amount_step:
         raise ValidationError("مقدار سفارش با Lot Step صرافی سازگار نیست.")
     if market.price_step and price % market.price_step:
@@ -68,12 +77,15 @@ def validate_live_spot_intent(account, market, *, side, amount, price):
         raise ValidationError("ارزش سفارش از Min Notional صرافی کمتر است.")
 
     asset_id = market.quote_asset_id if side == "buy" else market.base_asset_id
-    balance = account.balance_snapshots.filter(asset_id=asset_id).order_by("-captured_at").first()
+    balance = (
+        account.balance_snapshots.filter(asset_id=asset_id, wallet_scope="spot")
+        .order_by("-captured_at")
+        .first()
+    )
     if not balance or balance.captured_at < timezone.now() - timedelta(minutes=15):
         raise ValidationError("موجودی تازه نیست؛ ابتدا حساب صرافی را همگام‌سازی کنید.")
     if side == "buy":
-        fee_rate = market.taker_fee or Decimal("0")
-        required = notional * (Decimal("1") + fee_rate)
+        required = notional * (Decimal("1") + market.taker_fee)
     else:
         required = amount
     if balance.free_balance < required:
@@ -103,10 +115,71 @@ def queue_live_spot_order(owner, account, cleaned):
         amount=cleaned["amount"],
         price=cleaned["price"],
     )
+    source = cleaned.get("close_source")
+    external_policy = cleaned.get("external_policy")
+    if external_policy is not None:
+        from apps.operations.models import ExternalTradePolicy
+
+        external_policy = ExternalTradePolicy.objects.select_for_update().get(
+            pk=external_policy.pk, observation__account=account
+        )
+        if (
+            source is not None
+            or cleaned["side"] != "sell"
+            or external_policy.state != ExternalTradePolicy.State.ACTIVE
+            or external_policy.market_id != market.pk
+            or external_policy.remaining_amount != amount
+            or external_policy.exit_order_id is not None
+        ):
+            raise ValidationError("سفارش خروج با سیاست این معامله هم‌خوان نیست.")
+    if source is not None:
+        source = LiveSpotOrder.objects.select_for_update().get(pk=source.pk, owner=owner)
+        if (
+            cleaned["side"] != "sell"
+            or source.account_id != account.pk
+            or source.market_id != market.pk
+            or source.side != "buy"
+            or source.state != LiveSpotOrder.State.FILLED
+            or not source.filled_amount
+            or source.filled_amount < amount
+            or LiveSpotOrder.objects.filter(close_source=source)
+            .exclude(state=LiveSpotOrder.State.FAILED, filled_amount=0)
+            .exists()
+        ):
+            raise ValidationError("خرید تأییدشده برای بستن دستی در دسترس نیست.")
+    if cleaned["side"] == "sell":
+        # The snapshot may not yet reflect durable but unsubmitted sell intents.
+        pending = LiveSpotOrder.objects.filter(
+            account=account,
+            market__base_asset_id=market.base_asset_id,
+            side="sell",
+            state__in=("pending", "submitting", "open", "partial", "uncertain"),
+        ).aggregate(total=Sum(F("amount") - F("filled_amount")))["total"] or Decimal("0")
+        from apps.operations.models import ExternalTradePolicy
+
+        managed = sum(
+            ExternalTradePolicy.objects.filter(
+                observation__account=account,
+                market__base_asset_id=market.base_asset_id,
+                state=ExternalTradePolicy.State.ACTIVE,
+            )
+            .exclude(pk=external_policy.pk if external_policy else None)
+            .values_list("remaining_amount", flat=True),
+            Decimal("0"),
+        )
+        balance = (
+            account.balance_snapshots.filter(asset_id=market.base_asset_id, wallet_scope="spot")
+            .order_by("-captured_at")
+            .first()
+        )
+        if balance.free_balance < amount + pending + managed:
+            raise ValidationError("حجم فروش پس از رزرو سفارش‌ها و معاملات فعال کافی نیست.")
     order = LiveSpotOrder.objects.create(
         owner=owner,
         account=account,
         market=market,
+        close_source=source,
+        scheduled_due_at=cleaned.get("scheduled_due_at"),
         request_key=request_key,
         # Nobitex documents a 32-character maximum; 28 random hex characters
         # retain 112 bits of the UUID and keep the provider ID at 31 chars.
@@ -154,6 +227,12 @@ def execute_live_spot_order(order_id):
         )
         if order.state != LiveSpotOrder.State.PENDING:
             return {"status": order.state}
+        if order.scheduled_due_at and timezone.now() > order.scheduled_due_at + timedelta(
+            seconds=45
+        ):
+            order.state, order.error_code = LiveSpotOrder.State.FAILED, "schedule_window_elapsed"
+            order.save(update_fields=("state", "error_code", "updated_at"))
+            return {"status": "failed"}
         if not settings.LIVE_TRADING_ENABLED:
             order.state, order.error_code = LiveSpotOrder.State.FAILED, "live_disabled"
             order.save(update_fields=("state", "error_code", "updated_at"))
@@ -197,6 +276,10 @@ def execute_live_spot_order(order_id):
                 .get(pk=order.account_id)
             )
             require_approved_live_spot_provider(current)
+            if order.scheduled_due_at and timezone.now() > order.scheduled_due_at + timedelta(
+                seconds=45
+            ):
+                raise ValidationError("زمان مجاز سفارش زمان‌بندی‌شده گذشته است.")
             validate_live_spot_intent(
                 current, order.market, side=order.side, amount=order.amount, price=order.price
             )
@@ -260,7 +343,7 @@ def execute_live_spot_order(order_id):
 
 
 def reconcile_live_spot_order(order_id):
-    """Observe an uncertain order without ever submitting or cancelling it.
+    """Observe a durable order without ever submitting or cancelling it.
 
     A missing order in the open-order list is not proof that it was rejected:
     it may have filled or been cancelled while the worker was down.
@@ -269,7 +352,13 @@ def reconcile_live_spot_order(order_id):
     from apps.operations.recovery import raise_issue
 
     order = LiveSpotOrder.objects.select_related("account__exchange", "market").get(pk=order_id)
-    if order.state not in {LiveSpotOrder.State.UNCERTAIN, LiveSpotOrder.State.SUBMITTING}:
+    observable = {
+        LiveSpotOrder.State.UNCERTAIN,
+        LiveSpotOrder.State.SUBMITTING,
+        LiveSpotOrder.State.OPEN,
+        LiveSpotOrder.State.PARTIAL,
+    }
+    if order.state not in observable:
         return "unchanged"
     key = f"live-order:{order.pk}"
     try:
@@ -294,6 +383,8 @@ def reconcile_live_spot_order(order_id):
                     return "unknown"
                 receipt = matches[0]
         _validate_receipt(order, receipt)
+        if receipt.filled_amount < order.filled_amount:
+            raise InvalidProviderResponse("provider_fill_decreased")
     except (AdapterError, ValidationError, ValueError, TypeError):
         raise_issue(order.account_id, key, "provider_receipt_unverified")
         return "discrepancy"
@@ -305,8 +396,11 @@ def reconcile_live_spot_order(order_id):
     }
     with transaction.atomic():
         locked = LiveSpotOrder.objects.select_for_update().get(pk=order_id)
-        if locked.state not in {LiveSpotOrder.State.UNCERTAIN, LiveSpotOrder.State.SUBMITTING}:
+        if locked.state not in observable:
             return "unchanged"
+        if receipt.filled_amount < locked.filled_amount:
+            raise_issue(order.account_id, key, "provider_fill_decreased")
+            return "discrepancy"
         locked.external_order_id = receipt.order_id
         locked.filled_amount = receipt.filled_amount
         locked.average_price = receipt.average_price

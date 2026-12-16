@@ -12,6 +12,7 @@
       const response = await fetch(panel.dataset.refreshUrl, {credentials: 'same-origin', cache: 'no-store', signal: controller.signal});
       if (!response.ok || response.redirected) throw new Error('unavailable');
       panel.innerHTML = await response.text();
+      window.CryptoSniperExternalCharts?.init(panel);
       panel.classList.remove('dashboard-stale');
       state.textContent = 'متصل · به‌روزرسانی خودکار هر ۱۵ ثانیه';
       state.classList.remove('notice');

@@ -174,6 +174,7 @@ OPERATION_QUEUES = (
 CELERY_TASK_QUEUES = {q: {"exchange": q, "routing_key": q} for q in OPERATION_QUEUES}
 CELERY_TASK_ROUTES = {
     "exchanges.live_spot_order": {"queue": "orders"},
+    "tradeplans.dispatch_due_spot": {"queue": "orders"},
     "core.*": {"queue": "maintenance"},
     "operations.*": {"queue": "maintenance"},
     "exchanges.*": {"queue": "maintenance"},
@@ -231,6 +232,21 @@ CELERY_BEAT_SCHEDULE["market-display-refresh"] = {
     "task": "marketdata.refresh_watchlists",
     "schedule": 30.0,
     "options": {"queue": "market_data", "expires": 20},
+}
+CELERY_BEAT_SCHEDULE["connected-btc-quotes"] = {
+    "task": "marketdata.refresh_connected_btc",
+    "schedule": 20.0,
+    "options": {"queue": "market_data", "expires": 18},
+}
+CELERY_BEAT_SCHEDULE["managed-spot-balances"] = {
+    "task": "exchanges.refresh_managed_balances",
+    "schedule": 120.0,
+    "options": {"queue": "maintenance", "expires": 100},
+}
+CELERY_BEAT_SCHEDULE["live-spot-receipts"] = {
+    "task": "exchanges.reconcile_active_live_spot",
+    "schedule": 20.0,
+    "options": {"queue": "maintenance", "expires": 18},
 }
 
 LOGGING = {
@@ -295,4 +311,9 @@ CELERY_BEAT_SCHEDULE["pending-live-spot-orders"] = {
     "task": "exchanges.dispatch_pending_live_spot_orders",
     "schedule": 30.0,
     "options": {"queue": "orders", "expires": 25},
+}
+CELERY_BEAT_SCHEDULE["due-live-spot-actions"] = {
+    "task": "tradeplans.dispatch_due_spot",
+    "schedule": 10.0,
+    "options": {"queue": "orders", "expires": 8},
 }

@@ -3,8 +3,11 @@
 from datetime import timedelta
 from decimal import Decimal
 
+from django.core.cache import cache
 from django.db.models import Sum
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from redis.exceptions import RedisError
 
 from apps.exchanges.models import BalanceSnapshot, ExchangeMarket
 from apps.trading.models import CapitalReservation, OrderFill, PaperExitFill
@@ -29,18 +32,61 @@ def balances_for(accounts, base_currency):
         ).select_related("base_asset", "quote_asset")
     )
     quotes, cache_ok = quotes_for(markets)
-    rates = {}
+    graph = {}
     for market in markets:
         quote = quotes.get(market.pk)
         if not quote:
             continue
-        if market.quote_asset.symbol == base_currency:
-            rates[(market.exchange_id, market.base_asset.symbol)] = quote
-        elif market.base_asset.symbol == base_currency:
-            rates[(market.exchange_id, market.quote_asset.symbol)] = {
-                **quote,
-                "price": 1 / quote["price"],
-            }
+        edges = graph.setdefault(market.exchange_id, {})
+        base, counter = market.base_asset.symbol, market.quote_asset.symbol
+        edges.setdefault(base, []).append((counter, quote["price"], quote))
+        edges.setdefault(counter, []).append((base, 1 / quote["price"], quote))
+
+    # Only an exact, fresh USD reference can bridge USDT to USD; USDC is not USD.
+    try:
+        reference = cache.get("marketdata:v2:header-usdt")
+    except RedisError:
+        reference = None
+        cache_ok = False
+    usd_bridge = None
+    if reference and reference.get("sources", {}).get("usdt_usd") == "kraken_public_usdt_usd":
+        try:
+            observed = parse_datetime(reference.get("source_times", {}).get("usdt_usd", ""))
+            if observed and timedelta(seconds=-5) <= timezone.now() - observed <= timedelta(
+                seconds=25
+            ):
+                usd_bridge = Decimal(reference["usdt_usd"])
+        except (TypeError, ValueError, ArithmeticError):
+            pass
+    if usd_bridge and usd_bridge > 0:
+        for edges in graph.values():
+            source = {"source": "kraken_public_usdt_usd", "observed_at": timezone.now()}
+            edges.setdefault("USDT", []).append(("USD", usd_bridge, source))
+            edges.setdefault("USD", []).append(("USDT", 1 / usd_bridge, source))
+
+    def rate_for(exchange_id, symbol):
+        if symbol == base_currency:
+            return {"price": Decimal(1), "source": "identity", "path": symbol}
+        queue = [(symbol, Decimal(1), [symbol], [])]
+        while queue:
+            current, factor, path, sources = queue.pop(0)
+            if len(path) > 3:
+                continue
+            for next_symbol, multiplier, quote in graph.get(exchange_id, {}).get(current, []):
+                if next_symbol in path:
+                    continue
+                next_factor = factor * multiplier
+                next_path = [*path, next_symbol]
+                next_sources = [*sources, quote["source"]]
+                if next_symbol == base_currency:
+                    return {
+                        "price": next_factor,
+                        "source": " + ".join(next_sources),
+                        "path": " → ".join(next_path),
+                    }
+                queue.append((next_symbol, next_factor, next_path, next_sources))
+        return None
+
     paper_ids = [
         a.pk
         for a in accounts
@@ -101,11 +147,7 @@ def balances_for(accounts, base_currency):
         else:
             reserve = ZERO
         available = max(ZERO, free - reserve)
-        rate = (
-            {"price": Decimal(1), "observed_at": snapshot.captured_at, "source": "identity"}
-            if symbol == base_currency
-            else rates.get((group["account"].exchange_id, symbol))
-        )
+        rate = rate_for(group["account"].exchange_id, symbol)
         stale = snapshot.captured_at < timezone.now() - timedelta(minutes=15)
         known = rate is not None and not stale and snapshot.wallet_scope == "spot" and free >= 0
         value = (free + locked) * rate["price"] if known else None

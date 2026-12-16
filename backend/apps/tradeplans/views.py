@@ -21,7 +21,8 @@ from apps.signals.models import Signal
 
 from .forms import ManualTradeForm
 from .live_entry import entry_intent, signed_intent, verify_intent
-from .models import TradePlan
+from .models import ScheduledSpotAction, TradePlan
+from .scheduling import cancel_schedule, parse_owner_time, schedule_open
 from .service import approve_plan, create_draft, update_draft
 
 
@@ -186,6 +187,9 @@ def preview_plan(request, pk):
             "nav": "manual",
             "paper_request_key": uuid.uuid4(),
             "snapshot": plan.approved_snapshot if plan.status == "ready" else plan.preview,
+            "scheduled_actions": ScheduledSpotAction.objects.filter(owner=request.user, plan=plan)
+            .select_related("order")
+            .order_by("-created_at")[:5],
         },
     )
 
@@ -251,6 +255,35 @@ def submit_live_entry(request, pk):
     except (ValidationError, IntegrityError, ValueError, KeyError) as exc:
         messages.error(request, "؛ ".join(getattr(exc, "messages", [str(exc)])))
         return redirect("manual-live-preview", pk=pk)
+
+
+@login_required
+@require_POST
+@step_up_required
+def schedule_live_entry(request, pk):
+    plan = owned(request.user, pk)
+    try:
+        due_at = parse_owner_time(request.user, request.POST.get("due_at"))
+        action = schedule_open(request.user, plan, due_at)
+        messages.success(request, f"زمان‌بندی ورود #{action.pk} ثبت شد؛ اجرای دیرهنگام مجاز نیست.")
+    except (ValidationError, IntegrityError, ValueError, KeyError) as exc:
+        messages.error(request, "؛ ".join(getattr(exc, "messages", [str(exc)])))
+    return redirect("manual-preview", pk=pk)
+
+
+@login_required
+@require_POST
+@step_up_required
+def cancel_live_schedule(request, pk):
+    action = get_object_or_404(ScheduledSpotAction, pk=pk, owner=request.user)
+    try:
+        cancel_schedule(request.user, pk)
+        messages.success(request, "زمان‌بندی لغو شد.")
+    except ValidationError as exc:
+        messages.error(request, "؛ ".join(exc.messages))
+    if action.plan_id:
+        return redirect("manual-preview", pk=action.plan_id)
+    return redirect("exchange-manual-close-preview", pk=action.close_source_id)
 
 
 def _serialized(plan):

@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import F, Sum
 from django.utils import timezone
 
 from apps.trading.boundary import require_approved_live_spot_provider
@@ -103,10 +104,51 @@ def queue_live_spot_order(owner, account, cleaned):
         amount=cleaned["amount"],
         price=cleaned["price"],
     )
+    source = cleaned.get("close_source")
+    if source is not None:
+        source = LiveSpotOrder.objects.select_for_update().get(pk=source.pk, owner=owner)
+        if (
+            cleaned["side"] != "sell"
+            or source.account_id != account.pk
+            or source.market_id != market.pk
+            or source.side != "buy"
+            or source.state != LiveSpotOrder.State.FILLED
+            or not source.filled_amount
+            or source.filled_amount < amount
+            or LiveSpotOrder.objects.filter(close_source=source).exists()
+        ):
+            raise ValidationError("خرید تأییدشده برای بستن دستی در دسترس نیست.")
+    if cleaned["side"] == "sell":
+        # The snapshot may not yet reflect durable but unsubmitted sell intents.
+        pending = LiveSpotOrder.objects.filter(
+            account=account,
+            market__base_asset_id=market.base_asset_id,
+            side="sell",
+            state__in=("pending", "submitting", "open", "partial", "uncertain"),
+        ).aggregate(total=Sum(F("amount") - F("filled_amount")))["total"] or Decimal("0")
+        from apps.operations.models import ExternalTradePolicy
+
+        managed = sum(
+            ExternalTradePolicy.objects.filter(
+                observation__account=account,
+                market__base_asset_id=market.base_asset_id,
+                state=ExternalTradePolicy.State.ACTIVE,
+            ).values_list("remaining_amount", flat=True),
+            Decimal("0"),
+        )
+        balance = (
+            account.balance_snapshots.filter(asset_id=market.base_asset_id)
+            .order_by("-captured_at")
+            .first()
+        )
+        if balance.free_balance < amount + pending + managed:
+            raise ValidationError("حجم فروش پس از رزرو سفارش‌ها و معاملات فعال کافی نیست.")
     order = LiveSpotOrder.objects.create(
         owner=owner,
         account=account,
         market=market,
+        close_source=source,
+        scheduled_due_at=cleaned.get("scheduled_due_at"),
         request_key=request_key,
         # Nobitex documents a 32-character maximum; 28 random hex characters
         # retain 112 bits of the UUID and keep the provider ID at 31 chars.
@@ -154,6 +196,12 @@ def execute_live_spot_order(order_id):
         )
         if order.state != LiveSpotOrder.State.PENDING:
             return {"status": order.state}
+        if order.scheduled_due_at and timezone.now() > order.scheduled_due_at + timedelta(
+            seconds=45
+        ):
+            order.state, order.error_code = LiveSpotOrder.State.FAILED, "schedule_window_elapsed"
+            order.save(update_fields=("state", "error_code", "updated_at"))
+            return {"status": "failed"}
         if not settings.LIVE_TRADING_ENABLED:
             order.state, order.error_code = LiveSpotOrder.State.FAILED, "live_disabled"
             order.save(update_fields=("state", "error_code", "updated_at"))
@@ -197,6 +245,10 @@ def execute_live_spot_order(order_id):
                 .get(pk=order.account_id)
             )
             require_approved_live_spot_provider(current)
+            if order.scheduled_due_at and timezone.now() > order.scheduled_due_at + timedelta(
+                seconds=45
+            ):
+                raise ValidationError("زمان مجاز سفارش زمان‌بندی‌شده گذشته است.")
             validate_live_spot_intent(
                 current, order.market, side=order.side, amount=order.amount, price=order.price
             )

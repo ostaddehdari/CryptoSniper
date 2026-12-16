@@ -174,6 +174,7 @@ OPERATION_QUEUES = (
 CELERY_TASK_QUEUES = {q: {"exchange": q, "routing_key": q} for q in OPERATION_QUEUES}
 CELERY_TASK_ROUTES = {
     "exchanges.live_spot_order": {"queue": "orders"},
+    "tradeplans.dispatch_due_spot": {"queue": "orders"},
     "core.*": {"queue": "maintenance"},
     "operations.*": {"queue": "maintenance"},
     "exchanges.*": {"queue": "maintenance"},
@@ -295,4 +296,9 @@ CELERY_BEAT_SCHEDULE["pending-live-spot-orders"] = {
     "task": "exchanges.dispatch_pending_live_spot_orders",
     "schedule": 30.0,
     "options": {"queue": "orders", "expires": 25},
+}
+CELERY_BEAT_SCHEDULE["due-live-spot-actions"] = {
+    "task": "tradeplans.dispatch_due_spot",
+    "schedule": 10.0,
+    "options": {"queue": "orders", "expires": 8},
 }

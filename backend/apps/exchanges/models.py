@@ -237,6 +237,10 @@ class LiveSpotOrder(models.Model):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     account = models.ForeignKey(UserExchangeAccount, on_delete=models.PROTECT)
     market = models.ForeignKey(ExchangeMarket, on_delete=models.PROTECT)
+    close_source = models.OneToOneField(
+        "self", on_delete=models.PROTECT, null=True, blank=True, related_name="manual_close_order"
+    )
+    scheduled_due_at = models.DateTimeField(null=True, blank=True)
     request_key = models.UUIDField(default=uuid.uuid4)
     client_order_id = models.CharField(max_length=80)
     external_order_id = models.CharField(max_length=120, blank=True)

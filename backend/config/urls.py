@@ -207,6 +207,16 @@ urlpatterns = [
     path("manual/<int:pk>/confirm/", plan_views.confirm_plan, name="manual-confirm"),
     path("manual/<int:pk>/live/", plan_views.preview_live_entry, name="manual-live-preview"),
     path("manual/<int:pk>/live/submit/", plan_views.submit_live_entry, name="manual-live-submit"),
+    path(
+        "manual/<int:pk>/live/schedule/",
+        plan_views.schedule_live_entry,
+        name="manual-live-schedule",
+    ),
+    path(
+        "manual/schedule/<int:pk>/cancel/",
+        plan_views.cancel_live_schedule,
+        name="manual-schedule-cancel",
+    ),
     path("watchlist/", watchlist_views.watchlist_page, name="watchlists"),
     path("watchlist/create/", watchlist_views.create_watchlist, name="watchlist-create"),
     path("watchlist/<int:pk>/add/", watchlist_views.add_watchlist_item, name="watchlist-add"),
@@ -237,6 +247,21 @@ urlpatterns = [
         "exchanges/<int:pk>/live-order/",
         exchange_views.submit_live_spot_order,
         name="exchange-live-order",
+    ),
+    path(
+        "exchanges/orders/<int:pk>/close/",
+        exchange_views.preview_manual_close,
+        name="exchange-manual-close-preview",
+    ),
+    path(
+        "exchanges/orders/<int:pk>/close/submit/",
+        exchange_views.submit_manual_close,
+        name="exchange-manual-close-submit",
+    ),
+    path(
+        "exchanges/orders/<int:pk>/close/schedule/",
+        exchange_views.schedule_manual_close,
+        name="exchange-manual-close-schedule",
     ),
     path(
         "exchanges/<int:pk>/disable/",

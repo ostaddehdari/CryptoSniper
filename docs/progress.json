@@ -1190,15 +1190,15 @@
       "completed_works": [],
       "in_progress_works": ["S31-W01", "S31-W02", "S31-W03", "S31-W04", "S31-W05"],
       "checks": [
-        {"name": "Python/JavaScript syntax, Ruff and diff check", "status": "passed"},
+        {"name": "Python/JavaScript/template syntax, Ruff, diff, Django system and migration model check", "status": "passed"},
         {"name": "Stage31 behavioral, provider and browser acceptance", "status": "deferred_by_owner"}
       ],
       "blockers": [
         "Nobitex restricted Sandbox permission and order/cancel/reconcile acceptance pending; Live remains locked.",
-        "Manual real close and scheduled entry/close not implemented; direct Live Spot entry does not automatically place SL/TP.",
+        "Manual full Spot close and scheduled entry/close have source paths but no behavioral/provider acceptance; direct Live Spot entry does not automatically place SL/TP.",
         "Stage31 is defined in deployment-center; this historical source plan stops at S23."
       ],
-      "implementation": "Partial source implementation of verified external adoption, feed-gated trailing, explicit signed Spot Limit entry preview, distinct live-order dashboard and manual market chart. No release or VPS deployment claimed."
+      "implementation": "Partial source implementation of verified external adoption, feed-gated trailing, explicit signed Spot Limit entry preview, one-shot manual close and scheduled entry/close, distinct live-order dashboard and manual market chart. No release or VPS deployment claimed."
     }
   }
 }

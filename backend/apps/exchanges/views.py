@@ -11,9 +11,13 @@ from kombu.exceptions import OperationalError
 
 from apps.accounts.audit import record_audit
 from apps.accounts.security import session_api_required, step_up_required
+from apps.tradeplans.models import ScheduledSpotAction
+from apps.tradeplans.scheduling import parse_owner_time, schedule_close
 
+from .adapters import AdapterError
 from .forms import ExchangeConnectionForm, LiveSpotOrderForm, NobitexCredentialReplacementForm
 from .live_orders import queue_live_spot_order
+from .manual_close import close_intent, signed_close, verify_close
 from .models import Exchange, LiveSpotOrder, UserExchangeAccount
 from .security import revoke_account_credentials, rotate_account_credentials
 from .services import latest_balances
@@ -200,6 +204,88 @@ def submit_live_spot_order(request, pk):
     except (ValidationError, IntegrityError, ValueError) as error:
         messages.error(request, str(error))
     return redirect("exchange-account-detail", pk=account.pk)
+
+
+def _owned_buy(user, pk):
+    return get_object_or_404(
+        LiveSpotOrder.objects.select_related("account__exchange", "market"),
+        owner=user,
+        pk=pk,
+        side="buy",
+    )
+
+
+@login_required
+@never_cache
+@require_GET
+def preview_manual_close(request, pk):
+    buy = _owned_buy(request.user, pk)
+    try:
+        intent = close_intent(buy)
+        token = signed_close(buy, intent)
+        error = None
+    except (ValidationError, AdapterError, ValueError, ArithmeticError) as exc:
+        intent, token = None, None
+        error = "؛ ".join(getattr(exc, "messages", [str(exc)]))
+    return render(
+        request,
+        "exchanges/manual_close.html",
+        {
+            "buy": buy,
+            "intent": intent,
+            "token": token,
+            "error": error,
+            "nav": "exchanges",
+            "scheduled_actions": ScheduledSpotAction.objects.filter(
+                owner=request.user, close_source=buy
+            ).order_by("-created_at")[:5],
+        },
+    )
+
+
+@login_required
+@require_POST
+@step_up_required
+def submit_manual_close(request, pk):
+    buy = _owned_buy(request.user, pk)
+    try:
+        fresh = close_intent(buy)
+        intent = verify_close(buy, request.POST.get("preview_token", ""), fresh)
+        order, created = queue_live_spot_order(request.user, buy.account, intent)
+        if created:
+            record_audit(
+                "live_spot_order.manual_close_queued",
+                request=request,
+                user=request.user,
+                metadata={"buy_id": buy.pk, "sell_id": order.pk},
+            )
+            try:
+                live_spot_order.apply_async(args=[order.pk], queue="orders")
+                messages.success(request, "سفارش فروش Limit برای بستن دستی در صف ثبت شد.")
+            except OperationalError:
+                messages.warning(request, "سفارش فروش ذخیره شد؛ Dispatcher آن را پیگیری می‌کند.")
+        else:
+            messages.info(request, "درخواست بستن این خرید قبلاً ثبت شده است.")
+        return redirect("exchange-account-detail", pk=buy.account_id)
+    except (ValidationError, AdapterError, IntegrityError, ValueError, ArithmeticError) as exc:
+        messages.error(request, "؛ ".join(getattr(exc, "messages", [str(exc)])))
+        return redirect("exchange-manual-close-preview", pk=pk)
+
+
+@login_required
+@require_POST
+@step_up_required
+def schedule_manual_close(request, pk):
+    buy = _owned_buy(request.user, pk)
+    try:
+        due_at = parse_owner_time(request.user, request.POST.get("due_at"))
+        action = schedule_close(request.user, buy, due_at, request.POST.get("min_sell_price"))
+        messages.success(
+            request, f"زمان‌بندی فروش #{action.pk} ثبت شد؛ قیمت کف در زمان اجرا بررسی می‌شود."
+        )
+    except (ValidationError, AdapterError, IntegrityError, ValueError, ArithmeticError) as exc:
+        messages.error(request, "؛ ".join(getattr(exc, "messages", [str(exc)])))
+    return redirect("exchange-manual-close-preview", pk=pk)
 
 
 @login_required

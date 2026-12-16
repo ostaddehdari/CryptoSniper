@@ -20,6 +20,11 @@
   const trailing = root.querySelector("[name=percentage_trailing]");
   const trigger = root.querySelector("[name=trailing_trigger]");
   const trailingDistance = root.querySelector("[name=trailing_distance]");
+  const chart = document.querySelector("[data-manual-chart]");
+  const chartStatus = document.querySelector("[data-manual-chart-status]");
+  const chartInterval = document.querySelector("[data-manual-chart-interval]");
+  let chartRequest = 0;
+  let chartPayload = null;
   if (!account || !market) return;
 
   const options = [...market.options].filter(o => o.value).map(o => ({
@@ -98,6 +103,83 @@
     renderResults();
   }
 
+  function drawChart(payload) {
+    if (!chart) return;
+    chartPayload = payload;
+    const candles = (payload.candles || []).filter(row =>
+      [row.open, row.high, row.low, row.close].every(Number.isFinite)
+    );
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const width = Math.max(chart.clientWidth, 300), height = 290;
+    chart.width = Math.round(width * ratio);
+    chart.height = Math.round(height * ratio);
+    const ctx = chart.getContext("2d");
+    ctx.scale(ratio, ratio);
+    ctx.clearRect(0, 0, width, height);
+    if (!candles.length) {
+      chartStatus.textContent = `${payload.provider_label || "داده بازار"} · کندل در دسترس نیست`;
+      return;
+    }
+    const levels = [["Entry", entry?.value, "#4da3ff"], ["SL", form?.elements.namedItem("stop_loss")?.value, "#f16668"],
+      ...["tp1", "tp2", "tp3"].map(name => [name.toUpperCase(), form?.elements.namedItem(name)?.value, "#43c691"])]
+      .filter(([, value]) => Number.isFinite(Number(value)) && Number(value) > 0);
+    const low = Math.min(...candles.map(row => row.low), ...levels.map(([, value]) => Number(value)));
+    const high = Math.max(...candles.map(row => row.high), ...levels.map(([, value]) => Number(value)));
+    const pad = Math.max((high - low) * 0.08, Math.abs(high) * 0.001, 0.00000001);
+    const y = value => 12 + (high + pad - value) / (high - low + 2 * pad) * (height - 38);
+    const left = 10, right = width - 10, step = (right - left) / candles.length;
+    ctx.strokeStyle = "#8794a544";
+    for (let line = 1; line <= 3; line++) {
+      const pos = 12 + line * (height - 38) / 4;
+      ctx.beginPath(); ctx.moveTo(left, pos); ctx.lineTo(right, pos); ctx.stroke();
+    }
+    candles.forEach((row, index) => {
+      const x = left + (index + 0.5) * step;
+      ctx.strokeStyle = row.close >= row.open ? "#43c691" : "#f16668";
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.beginPath(); ctx.moveTo(x, y(row.high)); ctx.lineTo(x, y(row.low)); ctx.stroke();
+      const top = y(Math.max(row.open, row.close));
+      const bottom = y(Math.min(row.open, row.close));
+      ctx.fillRect(x - Math.max(1, step * 0.32), top, Math.max(2, step * 0.64), Math.max(1, bottom - top));
+    });
+    ctx.font = "12px sans-serif";
+    for (const [label, value, color] of levels) {
+      const pos = y(Number(value));
+      ctx.strokeStyle = color; ctx.fillStyle = color;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(left, pos); ctx.lineTo(right, pos); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillText(`${label} ${value}`, left + 4, Math.max(12, pos - 3));
+    }
+    const freshness = payload.quote?.stale ? "قیمت فعلی قدیمی" : `قیمت فعلی ${payload.quote?.price ?? "—"}`;
+    chartStatus.textContent = `${payload.market?.symbol || ""} · ${payload.provider_label || ""} · ${freshness}`;
+  }
+
+  async function refreshChart() {
+    if (!chart || !chartStatus) return;
+    const requestId = ++chartRequest;
+    if (!market.value) {
+      chartPayload = null;
+      const ctx = chart.getContext("2d");
+      ctx.clearRect(0, 0, chart.width, chart.height);
+      chartStatus.textContent = "برای نمایش نمودار، بازار را انتخاب کنید.";
+      return;
+    }
+    chartStatus.textContent = "در حال دریافت نمودار…";
+    try {
+      const url = new URL(root.dataset.chartUrl, window.location.origin);
+      url.searchParams.set("market", market.value);
+      url.searchParams.set("interval", chartInterval?.value || "5m");
+      url.searchParams.set("bars", "120");
+      const response = await fetch(url, {headers: {"Accept": "application/json"}});
+      if (!response.ok) throw new Error("chart_unavailable");
+      const payload = await response.json();
+      if (requestId === chartRequest) drawChart(payload);
+    } catch (_) {
+      if (requestId === chartRequest) chartStatus.textContent = "نمودار این بازار اکنون در دسترس نیست.";
+    }
+  }
+
   async function refresh() {
     if (!account.value || !market.value) {
       hint.textContent = "ابتدا حساب و یک بازار قابل معامله را انتخاب کنید.";
@@ -125,18 +207,22 @@
     if (entry) entry.value = "";
     updateMarkets();
     refresh();
+    refreshChart();
   });
   market.addEventListener("change", () => {
     if (entry) entry.value = "";
     const selected = market.selectedOptions[0];
     if (search && selected?.value) search.value = selected.textContent.trim();
     refresh();
+    refreshChart();
   });
   search?.addEventListener("input", renderResults);
   search?.addEventListener("focus", renderResults);
   form?.addEventListener("input", showDistances);
   form?.addEventListener("change", showDistances);
   mode?.addEventListener("change", updateMode);
+  chartInterval?.addEventListener("change", refreshChart);
+  form?.addEventListener("input", () => { if (chartPayload) drawChart(chartPayload); });
   trailing?.addEventListener("change", updateTrailing);
   document.addEventListener("click", e => {
     if (results && search && !results.contains(e.target) && e.target !== search) results.hidden = true;
@@ -149,4 +235,6 @@
   showDistances();
   updateTrailing();
   updateMode();
+  refreshChart();
+  window.setInterval(() => { if (!document.hidden) refreshChart(); }, 30000);
 })();

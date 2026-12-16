@@ -1190,15 +1190,17 @@
       "completed_works": [],
       "in_progress_works": ["S31-W01", "S31-W02", "S31-W03", "S31-W04", "S31-W05"],
       "checks": [
-        {"name": "Python/JavaScript/template syntax, Ruff, diff, Django system and migration model check", "status": "passed"},
-        {"name": "Stage31 behavioral, provider and browser acceptance", "status": "deferred_by_owner"}
+        {"name": "Ruff, JavaScript syntax, staged diff for new source", "status": "passed"},
+        {"name": "Stage31 behavioral, provider, browser and sandbox acceptance", "status": "deferred_by_owner"}
       ],
       "blockers": [
-        "Nobitex restricted Sandbox permission and order/cancel/reconcile acceptance pending; Live remains locked.",
-        "Manual full Spot close and scheduled entry/close have source paths but no behavioral/provider acceptance; direct Live Spot entry does not automatically place SL/TP.",
-        "Stage31 is defined in deployment-center; this historical source plan stops at S23."
+        "W02 provider TP cancellation with verified ownership and cancel/fill race is not implemented; do not cancel unrelated provider orders.",
+        "Nobitex API cannot attest Spot permission and withdrawal prohibition with the current adapter; provider acceptance evidence is empty and Live remains locked.",
+        "W03 new buy does not automatically attach SL/TP; Market is preview only and manual sell is Limit with no fill guarantee.",
+        "W04 charts are bounded to eight; W05 GSAP and visual/browser acceptance are outstanding.",
+        "User deferred tests. No PostgreSQL/Redis, provider sandbox, browser or VPS verification on this branch."
       ],
-      "implementation": "Partial source implementation of verified external adoption, feed-gated trailing, explicit signed Spot Limit entry preview, one-shot manual close and scheduled entry/close, distinct live-order dashboard and manual market chart. No release or VPS deployment claimed."
+      "implementation": "Source now includes explicit external coverage and chart, software stop/trailing with fail-closed external sell conflict and exit receipt readback, fresh managed balances/metadata, signed Spot Limit entry and manual/scheduled close, live open/partial order reconciliation, per-exchange BTC quotes, traceable valuation, bounded open-trade charts, and estimated Fixed Loss/fees. These changes are not operational acceptance."
     }
   }
 }

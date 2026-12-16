@@ -1,0 +1,58 @@
+name: Stage30 guarded release candidate
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/release-stage30-candidate.yml
+      - scripts/build_stage30_release.py
+      - scripts/cryptosniper-stage24-rebuild-run.sh
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require successful exact-source CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          PIN=$(git rev-parse HEAD)
+          for attempt in $(seq 1 180); do
+            RESULT=$(gh run list --workflow ci.yml --commit "$PIN" --json status,conclusion --jq '.[] | select(.status == "completed") | .conclusion' | head -1)
+            if [[ "$RESULT" == success ]]; then break; fi
+            if [[ "$RESULT" == failure || "$RESULT" == cancelled ]]; then exit 1; fi
+            sleep 5
+          done
+          test "$RESULT" = success
+      - name: Build and check installer without touching production
+        run: |
+          set -Eeuo pipefail
+          export GITHUB_SHA=$(git rev-parse HEAD)
+          python3 scripts/build_stage30_release.py
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+          bash -n dist/cryptosniper-stage30-run.sh
+          bash dist/cryptosniper-stage30-run.sh --check "dist/CryptoSniper-Stage30-${GITHUB_SHA:0:12}.zip"
+          python3 -m unittest discover -s tests -p test_installer_nginx.py -v
+      - name: Publish immutable prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          PIN=$(git rev-parse HEAD)
+          TAG="stage30-safe-${PIN:0:12}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already present; assets not replaced."
+          else
+            gh release create "$TAG" dist/* --target "$PIN" --prerelease \
+              --title "CryptoSniper Stage30 guarded candidate ${PIN:0:12}" \
+              --notes "Exact-source CI and installer checks passed. Live trading remains disabled. Provider acceptance, staging and production rollout still require their own evidence."
+          fi
+          gh release view "$TAG" --json url,assets

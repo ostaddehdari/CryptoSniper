@@ -1,0 +1,49 @@
+name: Stage31 source package for owner acceptance
+on:
+  push:
+    branches: [codex/s31-implementation]
+    paths:
+      - .github/workflows/release-stage31-candidate.yml
+      - scripts/build_stage31_release.py
+      - scripts/cryptosniper-stage24-rebuild-run.sh
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build pinned source and installer
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/build_stage31_release.py
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+          bash -n dist/cryptosniper-stage31-run.sh
+          bash dist/cryptosniper-stage31-run.sh --check "dist/CryptoSniper-Stage31-${GITHUB_SHA:0:12}.zip"
+      - name: Publish immutable candidate assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          tag="stage31-candidate-${GITHUB_SHA:0:12}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo 'Candidate release already exists; refusing to replace immutable assets.'
+          else
+            gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease \
+              --title "CryptoSniper Stage31 owner-entry candidate ${GITHUB_SHA:0:12}" \
+              --notes 'Code candidate for owner credential entry. Behavioral/provider tests deferred by owner. Live trading disabled; no real orders authorized.'
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage31-package-manifest
+          path: |
+            dist/SHA256SUMS.txt
+            dist/build-report.json
+          if-no-files-found: warn
+          retention-days: 30

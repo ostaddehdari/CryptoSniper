@@ -9,8 +9,10 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from apps.accounts.security import step_up_required
+from apps.exchanges.models import ExchangeMarket
 from apps.operations.models import ExternalObservation, ExternalTradePolicy
 
+from .coverage import coverage_for
 from .external_management import apply_external_policy
 from .external_utils import normalized_external
 from .forms import ExternalTradePolicyForm
@@ -69,6 +71,14 @@ def list_external(request):
         }
         for item in items
     ]
+    policies = {
+        row.observation_id: row
+        for row in ExternalTradePolicy.objects.filter(observation__in=items).select_related(
+            "exit_order", "observation__account"
+        )
+    }
+    for row in rows:
+        row["coverage"] = coverage_for(policies.get(row["item"].pk))
     assets = list(
         ExternalObservation.objects.filter(account__owner=request.user, kind="asset")
         .select_related("account__exchange")
@@ -94,9 +104,21 @@ def detail(request, pk):
         if key in payload and isinstance(payload[key], (str, int, float, bool, type(None)))
     ]
     policy = (
-        ExternalTradePolicy.objects.filter(observation=item).select_related("exit_order").first()
+        ExternalTradePolicy.objects.filter(observation=item)
+        .select_related("exit_order", "observation__account")
+        .first()
     )
     form = ExternalTradePolicyForm(item=item, instance=policy)
+    market = (
+        policy.market
+        if policy
+        else ExchangeMarket.objects.filter(
+            exchange=item.account.exchange,
+            market_type="spot",
+            symbol=normalized["symbol"],
+            active=True,
+        ).first()
+    )
     return render(
         request,
         "portfolio/external.html",
@@ -105,6 +127,8 @@ def detail(request, pk):
             "fields": fields,
             "normalized": normalized,
             "policy": policy,
+            "coverage": coverage_for(policy),
+            "chart_market": market,
             "form": form,
             "live_enabled": settings.LIVE_TRADING_ENABLED,
             "nav": "dashboard",

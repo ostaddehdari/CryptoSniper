@@ -97,6 +97,7 @@ class ExternalTradePolicy(models.Model):
     effective_stop = models.DecimalField(max_digits=32, decimal_places=16)
     trailing_active = models.BooleanField(default=False)
     high_water = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
+    last_feed_at = models.DateTimeField(null=True, blank=True)
     state = models.CharField(max_length=20, choices=State.choices, default=State.ACTIVE)
     exit_request_key = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     exit_order = models.ForeignKey(

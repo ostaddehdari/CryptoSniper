@@ -1,28 +1,40 @@
 import uuid
+from datetime import timedelta
 from decimal import ROUND_DOWN, Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from apps.accounts.audit import record_audit
 from apps.exchanges.adapters import AdapterError, get_adapter
 from apps.exchanges.live_orders import queue_live_spot_order
 from apps.exchanges.security import get_account_credentials
 from apps.exchanges.tasks import live_spot_order
-from apps.operations.models import ExternalObservation, ExternalTradePolicy
+from apps.operations.models import ExternalObservation, ExternalTradePolicy, WorkerHeartbeat
+from apps.trading.boundary import require_approved_live_spot_provider
+
+from .external_utils import normalized_external
 
 
 @transaction.atomic
 def apply_external_policy(owner, observation_id, data):
-    item = (
-        ExternalObservation.objects.select_for_update()
-        .select_related("account__exchange")
-        .get(pk=observation_id, account__owner=owner)
+    account_id = ExternalObservation.objects.values_list("account_id", flat=True).get(
+        pk=observation_id, account__owner=owner
     )
-    account = item.account
     if not settings.LIVE_TRADING_ENABLED:
         raise ValidationError("اجرای Live روی سرور خاموش است.")
+    if data.get("confirmed") is not True:
+        raise ValidationError("تأیید صریح مالک برای واگذاری مدیریت لازم است.")
+    from apps.exchanges.models import UserExchangeAccount
+
+    account = (
+        UserExchangeAccount.objects.select_for_update()
+        .select_related("exchange")
+        .get(pk=account_id, owner=owner)
+    )
+    item = ExternalObservation.objects.select_for_update().get(pk=observation_id, account=account)
     if (
         account.environment != "live"
         or account.status != "connected"
@@ -31,6 +43,54 @@ def apply_external_policy(owner, observation_id, data):
         or account.permissions.get("can_withdraw") is not False
     ):
         raise ValidationError("حساب برای مدیریت Live ایمن و مجاز نیست.")
+    require_approved_live_spot_provider(account)
+    observed = normalized_external(item)
+    if not observed["manageable"] or item.kind not in {"fill", "history", "order"}:
+        raise ValidationError("خرید اجراشده با Entry و حجم معتبر برای واگذاری لازم است.")
+    market = data.get("market")
+    amount = data.get("remaining_amount")
+    if (
+        not market
+        or market.exchange_id != account.exchange_id
+        or market.market_type != "spot"
+        or not market.active
+        or market.symbol != observed["symbol"]
+        or data.get("entry_price") != observed["entry"]
+        or amount is None
+        or amount <= 0
+        or amount > observed["amount"]
+        or (market.amount_step and amount % market.amount_step)
+    ):
+        raise ValidationError("بازار، Entry یا حجم با اجرای تأییدشده سازگار نیست.")
+    entry = data["entry_price"]
+    if (
+        data.get("stop_loss") is None
+        or not 0 < data["stop_loss"] < entry
+        or data.get("tp1") is None
+        or data["tp1"] <= entry
+    ):
+        raise ValidationError("SL و TP معاملهٔ موجود معتبر نیستند.")
+    # Serialize reservations for all observations of this account. A separate
+    # observed fill must not claim units already managed by another policy.
+    balance = (
+        account.balance_snapshots.filter(asset_id=market.base_asset_id)
+        .order_by("-captured_at")
+        .first()
+    )
+    if not balance or balance.captured_at < timezone.now() - timedelta(minutes=15):
+        raise ValidationError("موجودی تازه برای پذیرش معامله موجود لازم است.")
+    reserved = sum(
+        ExternalTradePolicy.objects.filter(
+            observation__account=account,
+            market=market,
+            state__in=(ExternalTradePolicy.State.ACTIVE, ExternalTradePolicy.State.EXIT_SUBMITTED),
+        )
+        .exclude(observation=item)
+        .values_list("remaining_amount", flat=True),
+        Decimal("0"),
+    )
+    if amount + reserved > balance.free_balance:
+        raise ValidationError("حجم باقیمانده پس از کسر معاملات تحت مدیریت کافی نیست.")
     policy = ExternalTradePolicy.objects.select_for_update().filter(observation=item).first()
     if policy is None:
         policy = ExternalTradePolicy(observation=item)
@@ -54,6 +114,7 @@ def apply_external_policy(owner, observation_id, data):
     policy.effective_stop = data["stop_loss"]
     policy.trailing_active = False
     policy.high_water = None
+    policy.last_feed_at = None
     policy.state = ExternalTradePolicy.State.ACTIVE
     policy.exit_order = None
     policy.exit_request_key = uuid.uuid4()
@@ -94,7 +155,25 @@ def monitor_policy(policy_id):
     )
     ticker = adapter.fetch_ticker(policy.market.symbol)
     price = ticker.price
+    now = timezone.now()
+    if (
+        ticker.symbol.upper() != policy.market.symbol.upper()
+        or price is None
+        or not price.is_finite()
+        or price <= 0
+        or not ticker.observed_at
+        or ticker.observed_at < now - timedelta(seconds=25)
+        or ticker.observed_at > now + timedelta(seconds=5)
+    ):
+        return "stale_price"
+    if not WorkerHeartbeat.objects.filter(
+        queue="trailing", seen_at__gte=now - timedelta(seconds=95)
+    ).exists():
+        return "worker_unhealthy"
     with transaction.atomic():
+        from apps.exchanges.models import UserExchangeAccount
+
+        account = UserExchangeAccount.objects.select_for_update().get(pk=account.pk)
         policy = (
             ExternalTradePolicy.objects.select_for_update()
             .select_related("observation__account__exchange", "market")
@@ -102,6 +181,14 @@ def monitor_policy(policy_id):
         )
         if policy.state != ExternalTradePolicy.State.ACTIVE:
             return policy.state
+        if (
+            account.status != "connected"
+            or not account.trading_enabled
+            or account.permissions.get("can_trade_spot") is not True
+            or account.permissions.get("can_withdraw") is not False
+        ):
+            return "safety_gate_closed"
+        policy.last_feed_at = ticker.observed_at
         changed = False
         if (
             policy.trailing_sl_enabled
@@ -113,7 +200,7 @@ def monitor_policy(policy_id):
         trigger_price = _target_price(policy)
         if policy.trailing_enabled and trigger_price is None:
             policy.state = ExternalTradePolicy.State.ERROR
-            policy.save(update_fields=("state", "updated_at"))
+            policy.save(update_fields=("state", "last_feed_at", "updated_at"))
             return "invalid_trigger"
         if policy.trailing_enabled and price >= trigger_price:
             if not policy.trailing_active:
@@ -134,6 +221,8 @@ def monitor_policy(policy_id):
             if changed:
                 policy.version += 1
                 policy.save()
+            else:
+                policy.save(update_fields=("last_feed_at", "updated_at"))
             return "monitored"
         step = policy.market.price_step
         exit_price = price

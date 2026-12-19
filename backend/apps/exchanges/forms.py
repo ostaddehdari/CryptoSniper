@@ -211,8 +211,16 @@ class NobitexCredentialReplacementForm(forms.Form):
 class LiveSpotOrderForm(forms.Form):
     market = forms.ModelChoiceField(label="بازار Spot", queryset=ExchangeMarket.objects.none())
     side = forms.ChoiceField(label="جهت", choices=(("buy", "خرید"), ("sell", "فروش")))
+    order_type = forms.ChoiceField(
+        label="نوع سفارش",
+        choices=(("limit", "Limit"), ("market", "Market")),
+        initial="limit",
+        required=False,
+    )
     amount = forms.DecimalField(label="مقدار ارز پایه", min_value=Decimal("0.0000000000000001"))
-    price = forms.DecimalField(label="قیمت Limit", min_value=Decimal("0.0000000000000001"))
+    price = forms.DecimalField(
+        label="قیمت Limit / قیمت مرجع Market", min_value=Decimal("0.0000000000000001")
+    )
     request_key = forms.UUIDField(widget=forms.HiddenInput)
     confirmed = forms.BooleanField(label="ریسک سفارش واقعی را تأیید می‌کنم")
 
@@ -242,6 +250,11 @@ class LiveSpotOrderForm(forms.Form):
             raise ValidationError("مجوز Spot Trading این حساب تأیید نشده است.")
         if account.permissions.get("can_withdraw") is not False:
             raise ValidationError("مجوز برداشت باید صریحاً خاموش و توسط API گزارش شود.")
+        cleaned["order_type"] = cleaned.get("order_type") or "limit"
+        if cleaned["order_type"] == "market":
+            from apps.trading.boundary import require_approved_live_market_provider
+
+            require_approved_live_market_provider(account)
         market = cleaned.get("market")
         amount, price = cleaned.get("amount"), cleaned.get("price")
         if not market or amount is None or price is None:

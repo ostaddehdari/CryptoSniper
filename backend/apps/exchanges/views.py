@@ -466,7 +466,7 @@ def api_exchange_account(request, pk):
         }
     from apps.exchanges.adapters import SPOT_PROVIDER_CONTRACTS
     from apps.exchanges.market_wire import MARKET_TEST_MODES
-    from apps.operations.acceptance import spot_provider_acceptance
+    from apps.operations.acceptance import market_provider_acceptance, spot_provider_acceptance
 
     provider = account.exchange.adapter_code
     acceptance = spot_provider_acceptance(provider) if provider in SPOT_PROVIDER_CONTRACTS else None
@@ -479,7 +479,13 @@ def api_exchange_account(request, pk):
             and account.permissions.get("can_trade_spot") is True
             and account.permissions.get("can_withdraw") is False
         ),
-        "market_supported": False,  # Live Market still requires provider acceptance.
+        "market_supported": bool(
+            settings.LIVE_TRADING_ENABLED
+            and account.environment == "live"
+            and account.trading_enabled
+            and market_provider_acceptance(provider)["accepted"]
+        ),
+        "market_implementation": market_provider_acceptance(provider),
         "market_test_mode": MARKET_TEST_MODES.get(provider, "simulator"),
         "sandbox_account": account.environment == "sandbox",
         "missing_evidence": acceptance["missing_evidence"] if acceptance else [],

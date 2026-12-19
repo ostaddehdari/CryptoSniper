@@ -197,6 +197,7 @@ class NobitexAdapter(SpotAdapterBase):
                 "bids": [(decimal(p), decimal(q)) for p, q in payload["bids"][:5]],
                 "asks": [(decimal(p), decimal(q)) for p, q in payload["asks"][:5]],
                 "observed_at": observed_at(payload.get("lastUpdate")),
+                "provider_timestamp_verified": payload.get("lastUpdate") not in (None, ""),
             }
         except (KeyError, TypeError, ValueError) as error:
             raise InvalidProviderResponse("nobitex_invalid_orderbook") from error
@@ -226,6 +227,17 @@ class NobitexAdapter(SpotAdapterBase):
                 str(item.get("srcCurrency", "")) + str(item.get("dstCurrency", ""))
             )
         status = str(item.get("status", "Active")).lower()
+        if status not in {
+            "active",
+            "open",
+            "new",
+            "inactive",
+            "done",
+            "filled",
+            "canceled",
+            "cancelled",
+        }:
+            raise InvalidProviderResponse("nobitex_unknown_order_status")
         mapped = (
             OrderStatus.FILLED
             if status in {"done", "filled"}
@@ -267,6 +279,12 @@ class NobitexAdapter(SpotAdapterBase):
             average_price=decimal(item.get("averagePrice", 0), allow_zero=True) or None,
             status=mapped,
             created_at=parsed if parsed is not None else observed_at(timestamp),
+            fee_amount=decimal(item["fee"], allow_zero=True)
+            if item.get("fee") is not None
+            else None,
+            # Do not infer fee currency from side or display name.
+            fee_asset=str(item["feeCurrency"]).upper() if item.get("feeCurrency") else None,
+            filled_quote=None,  # totalPrice is not necessarily an executed quote amount.
         )
 
     def place_order(self, **intent):
@@ -288,6 +306,40 @@ class NobitexAdapter(SpotAdapterBase):
             signed=True,
         )
         return self._nobitex_order(payload.get("order", payload), intent)
+
+    def submit_live_market(self, intent):
+        """Mainnet Market POST. Durable worker performs acceptance/balance checks first."""
+        from django.conf import settings
+
+        from apps.operations.acceptance import market_provider_acceptance
+
+        from .market_wire import market_wire
+
+        if (
+            self.environment != "live"
+            or not settings.LIVE_TRADING_ENABLED
+            or not market_provider_acceptance(self.code)["accepted"]
+        ):
+            raise UnsupportedOperationError("nobitex_live_market_gate_closed")
+        if self.credentials.get("auth_method") != "api_key":
+            raise AuthenticationError("nobitex_live_market_scoped_key_required")
+        payload = self._request(
+            "POST", "/market/orders/add", market_wire(self.code, intent), signed=True
+        )
+        row = payload.get("order", {})
+        if not isinstance(row, dict) or not row.get("id"):
+            raise InvalidProviderResponse("nobitex_missing_market_order_id")
+        return str(row["id"])
+
+    def fetch_order_by_client_id(self, client_order_id):
+        # Official contract only finds active orders; not-found is never proof of rejection.
+        payload = self._request(
+            "POST", "/market/orders/status", {"clientOrderId": client_order_id}, signed=True
+        )
+        receipt = self._nobitex_order(payload.get("order", payload))
+        if receipt.client_order_id != client_order_id:
+            raise InvalidProviderResponse("nobitex_client_id_mismatch")
+        return receipt
 
     def submit_sandbox_market(self, intent):
         from .market_wire import sandbox_market_intent

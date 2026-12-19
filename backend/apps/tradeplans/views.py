@@ -245,7 +245,7 @@ def submit_live_entry(request, pk):
             )
             try:
                 live_spot_order.apply_async(args=[order.pk], queue="orders")
-                messages.success(request, "سفارش خرید Limit با شناسهٔ یکتا در صف ثبت شد.")
+                messages.success(request, "سفارش خرید با شناسهٔ یکتا در صف ثبت شد.")
             except OperationalError:
                 messages.warning(
                     request, "سفارش ذخیره شد؛ Dispatcher پس از بازیابی صف آن را می‌فرستد."

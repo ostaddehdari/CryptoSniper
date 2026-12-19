@@ -250,6 +250,11 @@ class LiveSpotOrder(models.Model):
     price = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
     filled_amount = models.DecimalField(max_digits=32, decimal_places=16, default=0)
     average_price = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
+    provider_fee_amount = models.DecimalField(
+        max_digits=32, decimal_places=16, null=True, blank=True
+    )
+    provider_fee_asset = models.CharField(max_length=32, blank=True)
+    filled_quote = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
     state = models.CharField(max_length=16, choices=State.choices, default=State.PENDING)
     error_code = models.CharField(max_length=50, blank=True)
     archived_at = models.DateTimeField(null=True, blank=True)

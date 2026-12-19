@@ -9,7 +9,10 @@ from django.db import transaction
 from django.db.models import F, Sum
 from django.utils import timezone
 
-from apps.trading.boundary import require_approved_live_spot_provider
+from apps.trading.boundary import (
+    require_approved_live_market_provider,
+    require_approved_live_spot_provider,
+)
 
 from .adapters import (
     AdapterError,
@@ -19,6 +22,7 @@ from .adapters import (
     UnsupportedOperationError,
     get_adapter,
 )
+from .market_wire import MarketIntent
 from .models import LiveSpotOrder, UserExchangeAccount
 from .security import get_account_credentials
 
@@ -93,6 +97,74 @@ def validate_live_spot_intent(account, market, *, side, amount, price):
     return amount, price
 
 
+def validate_market_reference(account, market, *, side, amount, price):
+    """Validate an explicit base quantity with a reference price; no synthetic fill."""
+    require_approved_live_market_provider(account)
+    if account.exchange.adapter_code != "nobitex" or market.quote_asset.symbol != "USDT":
+        raise ValidationError("قرارداد حجم خرید و فروش Market این صرافی هنوز پذیرفته نشده است.")
+    amount, price = validate_live_spot_intent(
+        account, market, side=side, amount=amount, price=price
+    )
+    # Compare the approved reference with a cached display quote at queue time.
+    # Worker independently checks a fresh provider book and wallet immediately before submit.
+    from apps.marketdata.feeds import get_quote
+
+    quote = get_quote(market)
+    if not quote or quote.get("stale") or quote.get("age_seconds", 999) > 15:
+        raise ValidationError("قیمت مرجع Market تازه نیست.")
+    current = _number(quote["price"], "قیمت بازار")
+    if abs(current - price) / price > Decimal("0.005"):
+        raise ValidationError("قیمت مرجع Market تغییر کرده است؛ دوباره تأیید کنید.")
+    return amount, price
+
+
+def _market_worker_preflight(adapter, order):
+    # A public book is not a fill. Require enough visible depth within the documented
+    # reference range and reserve worst-case quote cost plus estimated fee.
+    book = adapter.fetch_orderbook(order.market.symbol)
+    seen = book.get("observed_at")
+    now = timezone.now()
+    if (
+        book.get("provider_timestamp_verified") is not True
+        or book.get("symbol") != order.market.symbol
+        or not seen
+        or timezone.is_naive(seen)
+        or not now - timedelta(seconds=10) <= seen <= now + timedelta(seconds=5)
+    ):
+        raise ValidationError("market_book_stale")
+    side = order.side
+    ceiling = order.price * Decimal("1.01")
+    floor = order.price * Decimal("0.99")
+    remaining = order.amount
+    for level_price, level_amount in book.get("asks" if side == "buy" else "bids", []):
+        level_price = _number(level_price, "قیمت")
+        level_amount = _number(level_amount, "حجم")
+        if not floor <= level_price <= ceiling:
+            continue
+        remaining -= min(remaining, level_amount)
+        if remaining == 0:
+            break
+    if remaining > 0:
+        raise ValidationError("market_depth_insufficient")
+    asset = order.market.quote_asset.symbol if side == "buy" else order.market.base_asset.symbol
+    required = (
+        order.amount * ceiling * (Decimal("1") + order.market.taker_fee)
+        if side == "buy"
+        else order.amount
+    )
+    balances = {balance.asset: balance.free for balance in adapter.fetch_balance()}
+    if balances.get(asset, Decimal("0")) < required:
+        raise ValidationError("market_free_balance_insufficient")
+
+
+def _validate_order_intent(account, market, order_type, **kwargs):
+    if order_type == "market":
+        return validate_market_reference(account, market, **kwargs)
+    if order_type != "limit":
+        raise ValidationError("نوع سفارش معتبر نیست.")
+    return validate_live_spot_intent(account, market, **kwargs)
+
+
 @transaction.atomic
 def queue_live_spot_order(owner, account, cleaned):
     account = (
@@ -101,20 +173,50 @@ def queue_live_spot_order(owner, account, cleaned):
         .get(pk=account.pk, owner=owner)
     )
     request_key = cleaned["request_key"]
+    order_type = cleaned.get("order_type", "limit")
     existing = LiveSpotOrder.objects.filter(owner=owner, request_key=request_key).first()
     if existing:
+        if order_type == "market" or existing.order_type == "market":
+            if (
+                existing.account_id != account.pk
+                or existing.market_id != cleaned["market"].pk
+                or existing.order_type != order_type
+                or existing.side != cleaned["side"]
+                or existing.amount != cleaned["amount"]
+                or existing.price != cleaned["price"]
+            ):
+                raise ValidationError("شناسهٔ درخواست قبلی با سفارش Market جدید یکسان نیست.")
         return existing, False
     if not settings.LIVE_TRADING_ENABLED:
         raise ValidationError("Live trading روی سرور خاموش است.")
     require_approved_live_spot_provider(account)
     market = cleaned["market"]
-    amount, price = validate_live_spot_intent(
+    amount, price = _validate_order_intent(
         account,
         market,
+        order_type,
         side=cleaned["side"],
         amount=cleaned["amount"],
         price=cleaned["price"],
     )
+    if LiveSpotOrder.objects.filter(
+        account=account,
+        order_type="market",
+        state__in=("pending", "submitting", "open", "partial", "uncertain"),
+    ).exists():
+        raise ValidationError("ابتدا نتیجه سفارش Market فعال یا نامعلوم حساب را تطبیق دهید.")
+    if order_type == "market":
+        if (
+            cleaned.get("scheduled_due_at")
+            or cleaned.get("external_policy")
+            or cleaned.get("close_source")
+        ):
+            raise ValidationError("Market واقعی فعلاً فقط با تأیید مستقیم و بدون اجرای خودکار است.")
+        if LiveSpotOrder.objects.filter(
+            account=account,
+            state__in=("pending", "submitting", "open", "partial", "uncertain"),
+        ).exists():
+            raise ValidationError("ابتدا نتیجه سفارش فعال یا نامعلوم حساب را تطبیق دهید.")
     source = cleaned.get("close_source")
     external_policy = cleaned.get("external_policy")
     if external_policy is not None:
@@ -185,7 +287,7 @@ def queue_live_spot_order(owner, account, cleaned):
         # retain 112 bits of the UUID and keep the provider ID at 31 chars.
         client_order_id=f"cs-{request_key.hex[:28]}",
         side=cleaned["side"],
-        order_type="limit",
+        order_type=order_type,
         amount=amount,
         price=price,
     )
@@ -200,6 +302,10 @@ def _validate_receipt(order, receipt):
         OrderStatus.CANCELLED,
     }:
         raise InvalidProviderResponse("provider_unknown_order_status")
+    if receipt.order_type.lower() != order.order_type:
+        raise InvalidProviderResponse("provider_order_type_mismatch")
+    if order.external_order_id and receipt.order_id != order.external_order_id:
+        raise InvalidProviderResponse("provider_order_id_mismatch")
     if receipt.symbol.upper() != order.market.symbol.upper():
         raise InvalidProviderResponse("provider_order_symbol_mismatch")
     if receipt.side.lower() != order.side:
@@ -212,6 +318,26 @@ def _validate_receipt(order, receipt):
         raise InvalidProviderResponse("provider_client_order_id_mismatch")
     if not receipt.order_id:
         raise InvalidProviderResponse("provider_order_id_missing")
+    if order.order_type == "market":
+        if receipt.status == OrderStatus.FILLED and receipt.filled_amount != order.amount:
+            raise InvalidProviderResponse("provider_market_fill_incomplete")
+        if receipt.filled_amount > 0 and not receipt.average_price:
+            raise InvalidProviderResponse("provider_market_average_missing")
+        for value in (receipt.fee_amount, receipt.filled_quote):
+            if value is not None and (not value.is_finite() or value < 0):
+                raise InvalidProviderResponse("provider_market_receipt_value_invalid")
+        if receipt.fee_asset and (
+            not receipt.fee_asset.isascii()
+            or not receipt.fee_asset.replace("_", "").isalnum()
+            or len(receipt.fee_asset) > 32
+        ):
+            raise InvalidProviderResponse("provider_fee_asset_invalid")
+
+
+def _save_provider_money(order, receipt):
+    order.provider_fee_amount = receipt.fee_amount
+    order.provider_fee_asset = receipt.fee_asset or ""
+    order.filled_quote = receipt.filled_quote
 
 
 def execute_live_spot_order(order_id):
@@ -239,9 +365,14 @@ def execute_live_spot_order(order_id):
             return {"status": "failed"}
         try:
             require_approved_live_spot_provider(order.account)
-            validate_live_spot_intent(
+            if order.order_type == "market" and timezone.now() > order.created_at + timedelta(
+                seconds=120
+            ):
+                raise ValidationError("market_confirmation_expired")
+            _validate_order_intent(
                 order.account,
                 order.market,
+                order.order_type,
                 side=order.side,
                 amount=order.amount,
                 price=order.price,
@@ -280,22 +411,53 @@ def execute_live_spot_order(order_id):
                 seconds=45
             ):
                 raise ValidationError("زمان مجاز سفارش زمان‌بندی‌شده گذشته است.")
-            validate_live_spot_intent(
-                current, order.market, side=order.side, amount=order.amount, price=order.price
-            )
-            submitted = True
-            receipt = adapter.place_order(
-                client_order_id=order.client_order_id,
-                symbol=order.market.symbol,
+            if (
+                current.credentials_encrypted != order.account.credentials_encrypted
+                or current.credential_key_version != order.account.credential_key_version
+            ):
+                raise ValidationError("credential_changed")
+            _validate_order_intent(
+                current,
+                order.market,
+                order.order_type,
                 side=order.side,
-                order_type=order.order_type,
                 amount=order.amount,
                 price=order.price,
             )
-        _validate_receipt(order, receipt)
-        # An acknowledgment alone is not a fill/open-state receipt. Read back
-        # by provider order ID; an unavailable read leaves the intent uncertain.
-        receipt = adapter.fetch_order(receipt.order_id)
+            if order.order_type == "market":
+                if timezone.now() > order.created_at + timedelta(seconds=120):
+                    raise ValidationError("market_confirmation_expired")
+                _market_worker_preflight(adapter, order)
+                require_approved_live_market_provider(current)
+                submitted = True
+                external_id = adapter.submit_live_market(
+                    MarketIntent(
+                        order.market.symbol,
+                        order.side,
+                        order.amount,
+                        "base",
+                        order.client_order_id,
+                        order.price,
+                    )
+                )
+                # Persist the provider ID before readback. No second POST after uncertainty.
+                order.external_order_id = external_id
+                order.save(update_fields=("external_order_id", "updated_at"))
+            else:
+                submitted = True
+                receipt = adapter.place_order(
+                    client_order_id=order.client_order_id,
+                    symbol=order.market.symbol,
+                    side=order.side,
+                    order_type=order.order_type,
+                    amount=order.amount,
+                    price=order.price,
+                )
+                _validate_receipt(order, receipt)
+                order.external_order_id = receipt.order_id
+                order.save(update_fields=("external_order_id", "updated_at"))
+        # The durable acknowledgement is committed before external readback.
+        receipt = adapter.fetch_order(order.external_order_id)
         _validate_receipt(order, receipt)
     except (
         AuthenticationError,
@@ -321,9 +483,12 @@ def execute_live_spot_order(order_id):
         # Provider may have accepted the request. Never submit a second copy automatically.
         with transaction.atomic():
             locked = LiveSpotOrder.objects.select_for_update().get(pk=order_id)
-            locked.state, locked.error_code = LiveSpotOrder.State.UNCERTAIN, "unknown_outcome"
+            locked.state = (
+                LiveSpotOrder.State.UNCERTAIN if submitted else LiveSpotOrder.State.FAILED
+            )
+            locked.error_code = "unknown_outcome" if submitted else "provider_preflight_failed"
             locked.save(update_fields=("state", "error_code", "updated_at"))
-        return {"status": "uncertain"}
+        return {"status": "uncertain" if submitted else "failed"}
 
     mapped = {
         OrderStatus.OPEN: LiveSpotOrder.State.OPEN,
@@ -336,6 +501,7 @@ def execute_live_spot_order(order_id):
         locked.external_order_id = receipt.order_id
         locked.filled_amount = receipt.filled_amount
         locked.average_price = receipt.average_price
+        _save_provider_money(locked, receipt)
         locked.state = mapped[receipt.status]
         locked.error_code = ""
         locked.save()
@@ -370,7 +536,7 @@ def reconcile_live_spot_order(order_id):
         if order.external_order_id:
             receipt = adapter.fetch_order(order.external_order_id)
         else:
-            if order.account.exchange.adapter_code == "weex":
+            if order.account.exchange.adapter_code in {"weex", "nobitex"}:
                 receipt = adapter.fetch_order_by_client_id(order.client_order_id)
             else:
                 matches = [
@@ -404,6 +570,7 @@ def reconcile_live_spot_order(order_id):
         locked.external_order_id = receipt.order_id
         locked.filled_amount = receipt.filled_amount
         locked.average_price = receipt.average_price
+        _save_provider_money(locked, receipt)
         locked.state = mapping[receipt.status]
         locked.error_code = ""
         locked.save(
@@ -411,6 +578,9 @@ def reconcile_live_spot_order(order_id):
                 "external_order_id",
                 "filled_amount",
                 "average_price",
+                "provider_fee_amount",
+                "provider_fee_asset",
+                "filled_quote",
                 "state",
                 "error_code",
                 "updated_at",

@@ -61,11 +61,11 @@
   {% if account.environment == 'live' %}
   <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><strong>سفارش‌های واقعی این حساب</strong><span class="s24-status">{{ live_orders|length }}</span></div>
-    <div class="s24-trade-detail">{% for order in live_orders %}<div class="s24-fact"><span>{{ order.market.symbol }} · {{ order.get_side_display }} · #{{ order.pk }}</span><strong>{{ order.get_state_display }}</strong><small>اجرا: {{ order.filled_amount }} از {{ order.amount }} · Limit: {{ order.price }}</small>{% if order.side == 'buy' and order.state == 'filled' %}<a class="s24-button" href="{% url 'exchange-manual-close-preview' order.pk %}">بررسی بستن دستی</a>{% endif %}</div>{% empty %}<div class="s24-empty-inline">هنوز سفارش واقعی ثبت نشده است.</div>{% endfor %}</div>
+    <div class="s24-trade-detail">{% for order in live_orders %}<div class="s24-fact"><span>{{ order.market.symbol }} · {{ order.get_side_display }} · #{{ order.pk }}</span><strong>{{ order.get_state_display }}</strong><small>اجرا: {{ order.filled_amount }} از {{ order.amount }} · {{ order.get_order_type_display }}: {{ order.price }}{% if order.provider_fee_amount != None %} · کارمزد گزارش‌شده: {{ order.provider_fee_amount }} {{ order.provider_fee_asset|default:"واحد تأیید نشده" }}{% endif %}</small>{% if order.side == 'buy' and order.state == 'filled' %}<a class="s24-button" href="{% url 'exchange-manual-close-preview' order.pk %}">بررسی بستن دستی</a>{% endif %}</div>{% empty %}<div class="s24-empty-inline">هنوز سفارش واقعی ثبت نشده است.</div>{% endfor %}</div>
   </div>
   <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><strong>ثبت سفارش واقعی Spot</strong><span class="s24-status">{% if live_enabled %}SERVER ENABLED{% else %}SERVER LOCKED{% endif %}</span></div>
-    <p class="s24-muted">فقط Limit Order؛ Live به‌صورت پیش‌فرض قفل است.</p>
+    <p class="s24-muted">Market فقط پس از پذیرش مستقل صرافی فعال می‌شود. قیمت مرجع Market تضمین قیمت اجرا نیست؛ موجودی و عمق بازار درست پیش از ارسال بررسی می‌شوند.</p>
     {% if live_enabled and account.trading_enabled and account.permissions.can_withdraw == False %}
     <form method="post" action="{% url 'exchange-live-order' account.pk %}" class="s24-trade-form">{% csrf_token %}{{ live_order_form.as_p }}<button class="s24-button primary">ثبت سفارش واقعی با تأیید من</button></form>
     {% else %}<div class="s24-empty-inline">برای Live، مجوز Read+Spot بدون Withdrawal و فعال‌سازی سرور لازم است.</div>{% endif %}

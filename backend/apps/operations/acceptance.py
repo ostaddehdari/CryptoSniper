@@ -39,6 +39,32 @@ def spot_provider_acceptance(code):
     }
 
 
+# Market evidence is separate from Limit acceptance; never inherit approval.
+# Source support alone is not production acceptance.
+LIVE_MARKET_IMPLEMENTED = frozenset({"nobitex"})
+APPROVED_MARKET_EVIDENCE = {}
+REQUIRED_MARKET_EVIDENCE = frozenset(
+    {"buy_receipt", "sell_receipt", "fee_units", "unknown_submit_recovery", "operator_review"}
+)
+
+
+def market_provider_acceptance(code):
+    evidence = APPROVED_MARKET_EVIDENCE.get(code, {})
+    complete = REQUIRED_MARKET_EVIDENCE <= evidence.keys() and all(
+        isinstance(evidence[key], str) and evidence[key] for key in REQUIRED_MARKET_EVIDENCE
+    )
+    return {
+        "implemented": code in LIVE_MARKET_IMPLEMENTED,
+        "accepted": bool(
+            complete
+            and code in LIVE_MARKET_IMPLEMENTED
+            and code in SPOT_PROVIDER_CONTRACTS
+            and spot_provider_acceptance(code)["status"] == "accepted"
+        ),
+        "missing_evidence": sorted(REQUIRED_MARKET_EVIDENCE - evidence.keys()),
+    }
+
+
 def base_product_acceptance():
     engine = engine_readiness()
     providers = {code: spot_provider_acceptance(code) for code in SPOT_PROVIDER_CONTRACTS}

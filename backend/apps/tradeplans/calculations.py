@@ -102,7 +102,11 @@ def build_preview(data, now=None):
     # capital is collateral/cash to allocate including estimated entry fee.
     # Spot: notional+fee <=capital. Margin: notional/leverage+fee <=capital.
     effective_notional = capital / (Decimal("1") / leverage + fee_rate)
-    raw_quantity = effective_notional / entry
+    # Mainnet Market quantity is calculated against the adverse reference band,
+    # not against the display-only last price. Paper and Limit semantics unchanged.
+    live_market = entry_mode == "market" and account.environment == "live"
+    reserve_factor = Decimal("1.01") if live_market else Decimal("1")
+    raw_quantity = effective_notional / (entry * reserve_factor)
     quantity = (raw_quantity / market.amount_step).to_integral_value(rounding=ROUND_DOWN)
     quantity *= market.amount_step
     if quantity <= ZERO or (market.min_amount and quantity < market.min_amount):
@@ -114,7 +118,7 @@ def build_preview(data, now=None):
         raise ValidationError("ارزش سفارش کمتر از Min Notional صرافی است یا این حد نامعلوم است.")
     entry_fee = notional * fee_rate
     exit_fee = notional * fee_rate  # indicative: actual exit price/fee will differ
-    required_cash = notional / leverage + entry_fee
+    required_cash = (notional / leverage + entry_fee) * reserve_factor
     if required_cash > capital:
         raise ValidationError("سرمایه اختصاص‌یافته برای کارمزد و حجم کافی نیست.")
     balances = BalanceSnapshot.objects.filter(

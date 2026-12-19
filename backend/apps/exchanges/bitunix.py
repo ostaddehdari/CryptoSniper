@@ -13,7 +13,14 @@ from .adapters import (
     UnsupportedOperationError,
     register_adapter,
 )
-from .spot_base import SpotAdapterBase, canonical_symbol, decimal, observed_at, provider_symbol
+from .spot_base import (
+    SpotAdapterBase,
+    canonical_symbol,
+    decimal,
+    observed_at,
+    order_status,
+    provider_symbol,
+)
 
 
 @register_adapter
@@ -140,8 +147,45 @@ class BitunixAdapter(SpotAdapterBase):
             "observed_at": observed_at(payload.get("ts")),
         }
 
+    def read_market_detail(self, order_id):
+        """Read only; quote order value and executed base quantity are different units."""
+        row = self._request(
+            "GET", "/api/spot/v1/order/detail", {"orderId": str(order_id)}, signed=True
+        )
+        if (
+            not isinstance(row, dict)
+            or str(row.get("orderId")) != str(order_id)
+            or str(row.get("type", row.get("orderType"))) != "2"
+            or str(row.get("side")) not in {"1", "2"}
+        ):
+            raise InvalidProviderResponse("bitunix_market_detail_mismatch")
+        filled_base = decimal(row.get("dealVolume"), allow_zero=True)
+        avg_price = decimal(row.get("avgPrice", 0), allow_zero=True) or None
+        if filled_base and avg_price is None:
+            raise InvalidProviderResponse("bitunix_market_average_missing")
+        return {
+            "order_id": str(order_id),
+            "symbol": canonical_symbol(row.get("symbol"), row.get("base"), row.get("quote")),
+            "side": "buy" if str(row["side"]) == "2" else "sell",
+            "status": str(order_status(row.get("status"))),
+            "requested_quote": decimal(row.get("amount")),
+            "filled_base": filled_base,
+            "average_price": avg_price,
+            # Documentation repeats volume with conflicting descriptions. Do not
+            # manufacture executed quote from volume or multiply rounded average.
+            "filled_quote": None,
+            "fee_amount": decimal(row["fee"], allow_zero=True)
+            if row.get("fee") is not None
+            else None,
+            "fee_asset": str(row["feeCoin"]).upper() if row.get("feeCoin") else None,
+        }
+
     def _bitunix_order(self, item, fallback=None):
         fallback = fallback or {}
+        if str(item.get("type", item.get("orderType", "1"))) == "2":
+            # Generic Order.amount is a requested BASE amount. Do not pretend the
+            # provider's ambiguous market volume can populate it.
+            raise UnsupportedOperationError("bitunix_market_detail_requires_explicit_units")
         return self._order(
             {
                 "orderId": item.get("orderId", ""),

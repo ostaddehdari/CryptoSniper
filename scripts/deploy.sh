@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # CryptoSniper: single-command, pinned verified deployment artifact.
 # Usage: curl -fsSL https://raw.githubusercontent.com/ostaddehdari/CryptoSniper/main/scripts/deploy.sh -o /tmp/cryptosniper-deploy.sh && sudo bash /tmp/cryptosniper-deploy.sh
-# Only the SHA256-verified Stage30 ZIP and installer from the official release are executed.
+# Only the SHA256-verified Stage31 ZIP and installer from the official release are executed.
 set -Eeuo pipefail
 umask 077
 
-RELEASE_TAG='stage30-safe-5a96e0e72384'
-ZIP_NAME='CryptoSniper-Stage30-5a96e0e72384.zip'
-INSTALLER_NAME='cryptosniper-stage30-run.sh'
-ZIP_SHA256='d448e4dafe09ca8a0e522d5d4e0352daeeea3ffb017c922a3493728b6b38515f'
-INSTALLER_SHA256='fd08e8d7284279f0eb0de47d7a40345a85fbf7152268fd89f7140d0c847784a2'
-SOURCE_COMMIT='5a96e0e723846806ef92fa05d993690a1e8e44ab'
+RELEASE_TAG='stage31-candidate-df3af288f53f'
+ZIP_NAME='CryptoSniper-Stage31-df3af288f53f.zip'
+INSTALLER_NAME='cryptosniper-stage31-run.sh'
+ZIP_SHA256='004dffdd05c1a421e8607097b984077a0309f579c066f4feaafcd7abc1ca3e52'
+INSTALLER_SHA256='587ffbb2562db37fa1cf70f032e55783ef89992ed6960dfc9bf367c44075fa25'
+SOURCE_COMMIT='df3af288f53f8d2dd4734ee363a43db8b81d32fd'
 RELEASE_BASE="https://github.com/ostaddehdari/CryptoSniper/releases/download/$RELEASE_TAG"
 MODE="${1:-install}"
 if [[ "$MODE" != 'install' && "$MODE" != '--check' ]]; then
@@ -46,7 +46,7 @@ if [[ "$MODE" == '--check' ]]; then
     exit 0
 fi
 
-echo 'Running the verified Stage30 installer; preserving existing managed installation data.'
-LOG_FILE=/root/cryptosniper-stage30-runlog.txt \
+echo 'Running the verified Stage31 installer; preserving existing managed installation data.'
+LOG_FILE=/root/cryptosniper-stage31-runlog.txt \
     bash "$WORKDIR/$INSTALLER_NAME" "$WORKDIR/$ZIP_NAME"
 echo 'DEPLOY_OK: https://srun.ir/cryptosniper/auth/login/'

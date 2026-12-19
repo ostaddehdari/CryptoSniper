@@ -22,6 +22,7 @@ class TradePlan(models.Model):
         TP1 = "tp1", "TP1"
         TP2 = "tp2", "TP2"
         TP3 = "tp3", "TP3"
+        TP4 = "tp4", "TP4"
 
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="trade_plans"
@@ -40,6 +41,7 @@ class TradePlan(models.Model):
     tp1 = models.DecimalField(max_digits=32, decimal_places=16)
     tp2 = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
     tp3 = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
+    tp4 = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
     capital = models.DecimalField(
         max_digits=32, decimal_places=16, validators=[MinValueValidator(Decimal("0.00000001"))]
     )

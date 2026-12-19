@@ -53,7 +53,7 @@
   <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><h2>اجرای آزمایشی Paper</h2><span class="s24-status">PAPER ONLY</span></div>
     <p class="s24-muted">فقط حساب Simulator و Spot Long با اهرم ۱؛ دستور واقعی به صرافی ارسال نمی‌شود.</p>
-    {% if snapshot.entry_mode == 'market' %}<p class="s24-notice">اجرای Paper برای روش Market هنوز فعال نیست؛ این طرح فقط پیش‌نمایش است.</p>{% else %}<form method="post" action="{% url 'paper-launch' plan.pk %}">{% csrf_token %}<input type="hidden" name="request_key" value="{{ paper_request_key }}"><button type="submit" class="s24-button primary">ثبت درخواست اجرای Paper با تأیید من</button></form>{% endif %}
+    {% if plan.exchange_account.environment == 'paper' and plan.exchange_account.exchange.adapter_code == 'simulator' %}<form method="post" action="{% url 'paper-launch' plan.pk %}">{% csrf_token %}<input type="hidden" name="request_key" value="{{ paper_request_key }}"><button type="submit" class="s24-button primary">ثبت درخواست اجرای Paper با تأیید من</button></form>{% else %}<p class="s24-notice">اجرای Paper فقط برای حساب Simulator در دسترس است.</p>{% endif %}
   </div>
   {% endif %}
 </section>

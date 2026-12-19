@@ -535,7 +535,7 @@ def main():
                 page.screenshot(path=str(artifacts / "dashboard-mobile.png"), full_page=True)
                 page.route("**/api/v1/dashboard/**", lambda route: route.abort())
                 page.reload()
-                page.locator("[data-overview-accounts]").wait_for()
+                page.locator("[data-overview-usdt]").wait_for()
                 page.unroute("**/api/v1/dashboard/**")
                 page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
                 page.get_by_role("heading", name="نمای کلی").wait_for()

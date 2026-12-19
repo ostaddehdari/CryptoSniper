@@ -153,6 +153,7 @@ def edit_plan(request, pk):
         "tp1": plan.tp1,
         "tp2": plan.tp2,
         "tp3": plan.tp3,
+        "tp4": plan.tp4,
         "capital": plan.capital,
         "leverage": plan.leverage,
         "trailing_sl": plan.trailing_sl,

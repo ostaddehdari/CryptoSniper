@@ -196,6 +196,8 @@ def api_dashboard(request):
             "active_signals": data["active_signals"],
             "pnl": data["buckets"],
             "cache_ok": data["cache_ok"],
+            "usdt_total_known": data["usdt_total_known"],
+            "usdt_unknown": data["usdt_unknown"],
             "accounts": [
                 {
                     "id": c["account"].pk,

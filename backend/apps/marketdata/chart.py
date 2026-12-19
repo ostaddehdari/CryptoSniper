@@ -307,6 +307,10 @@ def api_chart(request):
     try:
         before_raw = request.GET.get("before")
         before = datetime.fromtimestamp(int(before_raw), tz=UTC) if before_raw else None
+        after_raw = request.GET.get("after")
+        after = datetime.fromtimestamp(int(after_raw), tz=UTC) if after_raw else None
+        if after and (before or after > now):
+            raise ValueError
         if before and before > now:
             raise ValueError
     except (ValueError, TypeError, OSError, OverflowError):
@@ -377,22 +381,29 @@ def api_chart(request):
             },
         )
 
-    candles = list(
-        HistoricalCandle.objects.filter(
-            provider=candle_provider,
-            symbol=market.symbol.upper(),
-            interval=interval,
-            open_time__lte=end,
-            open_price__gt=0,
-            low_price__gt=0,
-        ).order_by("-open_time")[:bars]
+    candle_query = HistoricalCandle.objects.filter(
+        provider=candle_provider,
+        symbol=market.symbol.upper(),
+        interval=interval,
+        open_time__lte=end,
+        open_price__gt=0,
+        low_price__gt=0,
     )
+    # Clients keep history and only ask for revised/new candles; keep signal overlays
+    # on full history because their outcomes depend on all candles.
+    if after and not request.GET.get("signal"):
+        candle_query = candle_query.filter(open_time__gte=after)
+    candles = list(candle_query.order_by("-open_time")[:bars])
     candles.reverse()
     quote = None
     if not before:
         quote = get_quote(market)
-        if not quote or quote.get("stale"):
-            refresh_quote(market)
+        if (not quote or quote.get("stale") or quote.get("age_seconds", 0) >= 2) and cache.add(
+            f"chart:display-refresh:{market.pk}", 1, timeout=2
+        ):
+            outcome = refresh_quote(market)
+            if isinstance(outcome, dict) and outcome.get("status") == "unavailable":
+                cache.set(f"chart:display-refresh:{market.pk}", 1, timeout=10)
             quote = get_quote(market)
 
     candle_payloads = [_candle_payload(row) for row in candles]

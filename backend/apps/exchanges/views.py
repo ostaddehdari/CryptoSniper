@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -5,6 +7,7 @@ from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from kombu.exceptions import OperationalError
@@ -447,6 +450,39 @@ def api_exchanges(request):
 @require_GET
 def api_exchange_account(request, pk):
     account = _owned_account(request.user, pk)
-    response = JsonResponse({"account": _account_payload(account)})
+    snapshot = (
+        account.balance_snapshots.filter(asset__symbol="USDT", wallet_scope="spot")
+        .order_by("-captured_at", "-pk")
+        .first()
+    )
+    balance = None
+    if snapshot:
+        balance = {
+            "free": str(snapshot.free_balance),
+            "locked": str(snapshot.locked_balance),
+            "total": str(snapshot.total_balance),
+            "captured_at": snapshot.captured_at.isoformat(),
+            "stale": snapshot.captured_at < timezone.now() - timedelta(minutes=15),
+        }
+    from apps.exchanges.adapters import SPOT_PROVIDER_CONTRACTS
+    from apps.operations.acceptance import spot_provider_acceptance
+
+    provider = account.exchange.adapter_code
+    acceptance = spot_provider_acceptance(provider) if provider in SPOT_PROVIDER_CONTRACTS else None
+    live = {
+        "global_enabled": settings.LIVE_TRADING_ENABLED,
+        "provider_accepted": bool(acceptance and acceptance["status"] == "accepted"),
+        "permissions_verified": bool(
+            account.trading_enabled
+            and account.permissions.get("can_read") is True
+            and account.permissions.get("can_trade_spot") is True
+            and account.permissions.get("can_withdraw") is False
+        ),
+        "market_supported": False,  # current live adapter/outbox contract is Limit-only
+        "missing_evidence": acceptance["missing_evidence"] if acceptance else [],
+    }
+    response = JsonResponse(
+        {"account": _account_payload(account), "spot_usdt": balance, "live": live}
+    )
     response["Cache-Control"] = "no-store"
     return response

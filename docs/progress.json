@@ -1249,5 +1249,24 @@
         ]
       }
     }
+  },
+  "s31_w07": {
+    "status": "in_progress",
+    "plan_revision": 13,
+    "source_base": "9c33ee6",
+    "implemented": [
+      "2s shell ticker single owner",
+      "2s workspace polls and delta chart",
+      "Spot USDT snapshot and dashboard widget",
+      "TP4 migration and Paper exits",
+      "Paper Market simulator only",
+      "form field errors, submit idempotency and selection guards"
+    ],
+    "blocked": [
+      "WebSocket provider feeds not yet implemented",
+      "Live Market buy/sell adapter and acceptance not established",
+      "Nobitex permission/receipt evidence missing",
+      "full CI and production deployment pending"
+    ]
   }
 }

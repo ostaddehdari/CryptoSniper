@@ -51,7 +51,7 @@ def values(account, market, mode="limit"):
 
 
 @pytest.mark.django_db
-def test_market_preview_requires_fresh_quote_and_never_queues_paper(django_user_model):
+def test_market_preview_requires_fresh_quote_and_queues_only_simulator(django_user_model):
     owner = django_user_model.objects.create_user(username="s27-market")
     account, market = paper_account(owner)
     form = ManualTradeForm(owner, values(account, market, mode="market"))
@@ -70,8 +70,17 @@ def test_market_preview_requires_fresh_quote_and_never_queues_paper(django_user_
         ]
         plan = approve_plan(owner, plan.pk, plan.revision)
     assert plan.approved_snapshot["entry_mode"] == "market"
-    with pytest.raises(ValidationError, match="Paper"):
+    from apps.trading.execution import dispatch_paper
+    from apps.trading.models import Trade
+
+    key = uuid.uuid4()
+    trade, created = queue_paper_trade(owner, plan.pk, request_key=key)
+    assert created and trade.mode == "paper"
+    assert queue_paper_trade(owner, plan.pk, request_key=key)[0].pk == trade.pk
+    with pytest.raises(ValidationError, match="Paper Market"):
         queue_paper_trade(owner, plan.pk, request_key=uuid.uuid4())
+    assert dispatch_paper(trade.orders.get().outbox.pk)["status"] == "filled"
+    assert Trade.objects.get(pk=trade.pk).position.average_entry == Decimal("65000")
 
 
 @pytest.mark.django_db

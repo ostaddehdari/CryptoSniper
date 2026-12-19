@@ -143,3 +143,9 @@
 - CI، ۱۶ آزمون و smoke سرویس‌های واقعی و مرورگر؛ راهنمای نصب بدون نیاز به Node runtime.
 
 این نسخه پایه هنوز موتور معامله، اتصال واقعی صرافی یا سیگنال تلگرام ندارد. Telethon و تحلیل قالبی/AI فقط در استیج ۲۱ اجرا خواهند شد.
+
+## S31-W07 — candidate (in progress)
+- Two-second single header ticker and workspace quote/chart polling, bounded shared REST cache; incremental chart responses.
+- Selected account Spot USDT snapshot and dashboard USDT widget; removed duplicated account overview section.
+- Optional TP4 for manual Paper plan/ledger; simulator-only Paper Market; explicit 422 field validation and form request idempotency.
+- Live provider gates remain closed; upstream WebSocket and real Market acceptance are incomplete.

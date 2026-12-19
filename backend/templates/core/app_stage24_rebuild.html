@@ -15,15 +15,12 @@
   <div class="s24-overview-cards">
     <article class="s24-panel"><span class="s24-overview-label">معاملات باز</span><strong class="s24-overview-number" data-overview-open>—</strong></article>
     <article class="s24-panel"><span class="s24-overview-label">معاملات امروز</span><strong class="s24-overview-number" data-overview-today>—</strong></article>
+    <article class="s24-panel"><span class="s24-overview-label">تتر آزاد Spot</span><strong class="s24-overview-number" data-overview-usdt>—</strong><small class="s24-muted" data-overview-usdt-status>در حال دریافت…</small></article>
     <article class="s24-panel"><span class="s24-overview-label">سیگنال‌های فعال</span><strong class="s24-overview-number" data-overview-signals>—</strong></article>
   </div>
   <div class="s24-grid s24-overview-grid">
     <article class="s24-panel">
-      <div class="s24-panel-head"><strong>حساب‌ها و موجودی</strong><span class="s24-muted" data-overview-asof>—</span></div>
-      <div data-overview-accounts class="s24-overview-accounts"><div class="s24-empty-inline">در حال دریافت اطلاعات…</div></div>
-    </article>
-    <article class="s24-panel">
-      <div class="s24-panel-head"><strong>دسترسی سریع</strong><span class="s24-status">LIVE</span></div>
+      <div class="s24-panel-head"><strong>دسترسی سریع</strong><span class="s24-status">Workspace</span></div>
       <div class="s24-overview-links">
         <a href="#/newtrade">معامله دستی</a>
         <a href="#/inbox">تحلیل سیگنال</a>
@@ -87,6 +84,7 @@
       <div class="s24-panel-head"><strong>تعریف معامله</strong><span class="s24-status">SPOT / MARGIN</span></div>
       <form class="s24-trade-form" data-newtrade-form>
         <label>حساب صرافی<select name="account" required data-account-select><option value="">انتخاب حساب</option></select></label>
+        <output class="s24-muted" role="status" data-spot-usdt>ابتدا حساب را انتخاب کنید.</output>
         <label>بازار
           <div class="s24-market-picker">
             <input type="search" autocomplete="off" data-market-search placeholder="بعد از انتخاب صرافی، بازارها اینجا نمایش داده می‌شوند">
@@ -99,9 +97,10 @@
         <p class="s24-muted" data-entry-mode-note>Limit: ابتدا پیش‌نویس ساخته می‌شود؛ هیچ سفارش واقعی ارسال نمی‌شود.</p>
         <label>Entry<input name="entry_price" inputmode="decimal" dir="ltr" required></label>
         <div class="s24-form-row"><label>TP1<input name="tp1" inputmode="decimal" dir="ltr" required><output class="s24-distance" data-distance="tp1">فاصله از ورود: —</output></label><label>TP2<input name="tp2" inputmode="decimal" dir="ltr"><output class="s24-distance" data-distance="tp2">فاصله از ورود: —</output></label></div>
-        <div class="s24-form-row"><label>TP3<input name="tp3" inputmode="decimal" dir="ltr"><output class="s24-distance" data-distance="tp3">فاصله از ورود: —</output></label><label>Stop Loss<input name="stop_loss" inputmode="decimal" dir="ltr" required></label></div>
+        <div class="s24-form-row"><label>TP3<input name="tp3" inputmode="decimal" dir="ltr"><output class="s24-distance" data-distance="tp3">فاصله از ورود: —</output></label><label>TP4<input name="tp4" inputmode="decimal" dir="ltr"><output class="s24-distance" data-distance="tp4">فاصله از ورود: —</output></label></div>
+        <div class="s24-form-row"><label>Stop Loss<input name="stop_loss" inputmode="decimal" dir="ltr" required></label></div>
         <div class="s24-form-row"><label class="s24-check"><input name="trailing_sl" type="checkbox" checked>Trailing SL</label><label class="s24-check"><input name="percentage_trailing" type="checkbox" checked>Trailing TP</label></div>
-        <div class="s24-form-row"><label>شروع Trailing<select name="trailing_trigger"><option value="tp1">TP1</option><option value="tp2">TP2</option><option value="tp3">TP3</option></select></label><label>فاصله Trailing %<input name="trailing_distance" type="number" min="1" max="99" step="1" value="1"></label></div>
+        <div class="s24-form-row"><label>شروع Trailing<select name="trailing_trigger"><option value="tp1">TP1</option><option value="tp2">TP2</option><option value="tp3">TP3</option><option value="tp4">TP4</option></select></label><label>فاصله Trailing %<input name="trailing_distance" type="number" min="1" max="99" step="1" value="1"></label></div>
         <input type="hidden" name="source" value="manual"><input type="hidden" name="leverage" value="1">
         <button class="s24-button primary s24-submit" type="submit">ساخت برنامه معامله</button>
         <div class="s24-form-status" data-newtrade-status></div>
@@ -132,7 +131,7 @@
 
   <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><strong>فهرست معاملات</strong><span class="s24-muted" data-trade-count>—</span></div>
-    <div class="s24-table-scroll"><table class="s24-table"><thead><tr><th>بازار</th><th>مبدأ</th><th>جهت</th><th>Entry</th><th>وضعیت</th><th>زمان</th><th></th></tr></thead><tbody data-trade-list></tbody></table></div>
+    <div class="s24-table-scroll"><table class="s24-table"><thead><tr><th>بازار</th><th>مبدأ</th><th>جهت</th><th>Entry</th><th>قیمت / PnL</th><th>وضعیت</th><th>زمان</th><th></th></tr></thead><tbody data-trade-list></tbody></table></div>
   </div>
 </section>
 

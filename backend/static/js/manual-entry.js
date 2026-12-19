@@ -42,7 +42,7 @@
   function showDistances() {
     const base = Number(entry?.value);
     const side = form?.elements.namedItem("side")?.value || "long";
-    for (const name of ["tp1", "tp2", "tp3"]) {
+    for (const name of ["tp1", "tp2", "tp3", "tp4"]) {
       const output = root.querySelector(`[data-tp-distance="${name}"]`);
       const price = Number(form?.elements.namedItem(name)?.value);
       if (!output) continue;

@@ -124,7 +124,9 @@ def _live_account(owner):
         trading_enabled=True,
         permissions={"can_read": True, "can_trade_spot": True, "can_withdraw": False},
     )
-    set_account_credentials(account, {"api_key": "fixture", "auth_method": "api_key"})
+    set_account_credentials(
+        account, {"api_key": "fixture", "api_secret": "fixture", "auth_method": "api_key"}
+    )
     account.save()
     base, _ = Asset.objects.get_or_create(symbol="BTC")
     quote, _ = Asset.objects.get_or_create(symbol="USDT")

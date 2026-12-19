@@ -26,7 +26,7 @@
         hour: "2-digit", minute: "2-digit", second: "2-digit"
       });
     }
-    if (document.hidden || inFlight || (!force && now - lastFetch < 2000)) return;
+    if (document.hidden || inFlight || (!force && now - lastFetch < 1750)) return;
     inFlight = true;
     lastFetch = now;
     try {

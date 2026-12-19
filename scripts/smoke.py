@@ -216,6 +216,15 @@ def main():
                         "volume": Decimal("12"),
                     },
                 )
+                # Deterministic ticker fixture: assert a single two-second poll loop,
+                # without depending on public exchange availability or sending orders.
+                ticker_times = []
+
+                def ticker_fixture(route):
+                    ticker_times.append(time.monotonic())
+                    route.fulfill(json={"usdt_usd": "1.00", "usdt_toman": "90000"})
+
+                page.route("**/api/v1/markets/header-ticker/", ticker_fixture)
                 page.goto(base + "/app/#/newtrade")
                 page.locator("[data-cs24-root]").wait_for()
                 page.get_by_role("heading", name="معامله جدید").wait_for()
@@ -235,6 +244,20 @@ def main():
                 ) as chart_response:
                     page.locator(f'[data-market-id="{smoke_market.pk}"]').click()
                 assert chart_response.value.status == 200
+                with page.expect_response(
+                    lambda res: "/api/v1/markets/chart/" in res.url and "after=" in res.url,
+                    timeout=15000,
+                ) as delta_response:
+                    pass
+                assert delta_response.value.status == 200
+                deadline = time.monotonic() + 8
+                while len(ticker_times) < 3 and time.monotonic() < deadline:
+                    page.wait_for_timeout(100)
+                assert len(ticker_times) >= 3, ticker_times
+                gaps = [b - a for a, b in zip(ticker_times, ticker_times[1:], strict=False)]
+                assert all(1.5 < gap < 3.2 for gap in gaps), gaps
+                page.unroute("**/api/v1/markets/header-ticker/", ticker_fixture)
+                print("PASS W07 single two-second header ticker and incremental candle request")
                 page.locator('[data-newtrade-form] [name="entry_price"]').fill("65000")
                 page.locator('[data-newtrade-form] [name="tp1"]').fill("70000")
                 page.locator('[data-newtrade-form] [name="stop_loss"]').fill("60000")
@@ -536,6 +559,7 @@ def main():
                 page.route("**/api/v1/dashboard/**", lambda route: route.abort())
                 page.reload()
                 page.locator("[data-overview-usdt]").wait_for()
+                assert page.locator("[data-overview-accounts]").count() == 0
                 page.unroute("**/api/v1/dashboard/**")
                 page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
                 page.get_by_role("heading", name="نمای کلی").wait_for()

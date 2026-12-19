@@ -1231,8 +1231,22 @@
           49
         ],
         "plan": "docs/reports/stage-31-w06-plan.md",
-        "tests": "379 passed; 178 subtests; renderer smoke 375px / 1280px; CI, full service smoke and deployment pending",
-        "provider_limits": "LBank / Ourbit HTTP 403 from development environment; contract fixtures passed. No live trading."
+        "tests": "381 passed; 178 subtests; exact-source CI success; Chromium 375px/1280px; full service smoke passed",
+        "provider_limits": "All six public BTC/USDT 5m probes passed; Bitunix/LBank isolated malformed rows rejected; manual TP4 execution unsupported",
+        "source_commit": "df3af288f53f8d2dd4734ee363a43db8b81d32fd",
+        "deployment": {
+          "status": "deployed",
+          "source_commit": "df3af288f53f8d2dd4734ee363a43db8b81d32fd",
+          "run_id": 50527592699,
+          "live_off": true,
+          "readiness": "HTTP 200",
+          "login": "HTTP 200"
+        },
+        "accepted_tasks": 27,
+        "total_tasks": 28,
+        "remaining": [
+          "S31-W06-T14: TP4 is rendered if present; manual plan still has three executable targets."
+        ]
       }
     }
   }

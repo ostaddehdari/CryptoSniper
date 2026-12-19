@@ -48,6 +48,22 @@ MARKET_TEST_MODES = {
 }
 
 
+def bitunix_quote_market_wire(intent):
+    """Explicit quote-value protocol documented for both Bitunix Market sides.
+
+    A sell quote target is NOT a maximum base quantity. Keep this separate from
+    the app's base-quantity sell engine; do not convert the user's intent.
+    """
+    if intent.amount_unit != "quote":
+        raise UnsupportedOperationError("bitunix_market_quote_amount_required")
+    return {
+        "symbol": intent.symbol.replace("/", ""),
+        "side": 2 if intent.side == "buy" else 1,
+        "type": 2,
+        "volume": format(intent.amount, "f"),
+    }
+
+
 def market_wire(provider, intent):
     """Build strict provider-specific parameters. Never infer a currency unit."""
     base, quote = intent.symbol.split("/")
@@ -88,7 +104,7 @@ def market_wire(provider, intent):
         # no safe base-quantity sell conversion or client order ID is documented.
         if intent.side != "buy" or intent.amount_unit != "quote":
             raise UnsupportedOperationError("bitunix_market_sell_unit_unverified")
-        return {"symbol": symbol, "side": 2, "type": 2, "volume": amount}
+        return bitunix_quote_market_wire(intent)
     raise UnsupportedOperationError("unsupported_market_provider")
 
 

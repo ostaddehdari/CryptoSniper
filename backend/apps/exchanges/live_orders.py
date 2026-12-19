@@ -457,7 +457,15 @@ def execute_live_spot_order(order_id):
                 order.external_order_id = receipt.order_id
                 order.save(update_fields=("external_order_id", "updated_at"))
         # The durable acknowledgement is committed before external readback.
-        receipt = adapter.fetch_order(order.external_order_id)
+        if order.order_type == "market":
+            receipt = adapter.recover_market_order(
+                client_order_id=order.client_order_id,
+                symbol=order.market.symbol,
+                created_at=order.created_at,
+                external_order_id=order.external_order_id,
+            )
+        else:
+            receipt = adapter.fetch_order(order.external_order_id)
         _validate_receipt(order, receipt)
     except (
         AuthenticationError,
@@ -526,6 +534,13 @@ def reconcile_live_spot_order(order_id):
     }
     if order.state not in observable:
         return "unchanged"
+    # Do not race an in-flight Market worker before its durable acknowledgement.
+    if (
+        order.order_type == "market"
+        and order.state == LiveSpotOrder.State.SUBMITTING
+        and timezone.now() < order.updated_at + timedelta(seconds=120)
+    ):
+        return "unchanged"
     key = f"live-order:{order.pk}"
     try:
         adapter = get_adapter(
@@ -533,7 +548,14 @@ def reconcile_live_spot_order(order_id):
             credentials=get_account_credentials(order.account),
             environment=order.account.environment,
         )
-        if order.external_order_id:
+        if order.order_type == "market" and order.account.exchange.adapter_code == "nobitex":
+            receipt = adapter.recover_market_order(
+                client_order_id=order.client_order_id,
+                symbol=order.market.symbol,
+                created_at=order.created_at,
+                external_order_id=order.external_order_id,
+            )
+        elif order.external_order_id:
             receipt = adapter.fetch_order(order.external_order_id)
         else:
             if order.account.exchange.adapter_code in {"weex", "nobitex"}:
@@ -548,6 +570,8 @@ def reconcile_live_spot_order(order_id):
                     raise_issue(order.account_id, key, "provider_outcome_unknown")
                     return "unknown"
                 receipt = matches[0]
+        if not order.external_order_id and receipt.client_order_id != order.client_order_id:
+            raise InvalidProviderResponse("provider_recovery_client_id_missing")
         _validate_receipt(order, receipt)
         if receipt.filled_amount < order.filled_amount:
             raise InvalidProviderResponse("provider_fill_decreased")
@@ -561,9 +585,21 @@ def reconcile_live_spot_order(order_id):
         OrderStatus.CANCELLED: LiveSpotOrder.State.CANCELLED,
     }
     with transaction.atomic():
+        # Serialize recovery-to-ID binding on this account. Never attach one
+        # exchange order to two internal requests, even across worker retries.
+        UserExchangeAccount.objects.select_for_update().get(pk=order.account_id)
         locked = LiveSpotOrder.objects.select_for_update().get(pk=order_id)
         if locked.state not in observable:
             return "unchanged"
+        if (locked.external_order_id and locked.external_order_id != receipt.order_id) or (
+            LiveSpotOrder.objects.filter(
+                account_id=locked.account_id, external_order_id=receipt.order_id
+            )
+            .exclude(pk=locked.pk)
+            .exists()
+        ):
+            raise_issue(order.account_id, key, "provider_order_identity_conflict")
+            return "discrepancy"
         if receipt.filled_amount < locked.filled_amount:
             raise_issue(order.account_id, key, "provider_fill_decreased")
             return "discrepancy"

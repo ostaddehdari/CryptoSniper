@@ -5,6 +5,9 @@ import json
 import secrets
 from decimal import Decimal
 
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
 from .adapters import (
     InvalidProviderResponse,
     Market,
@@ -145,6 +148,163 @@ class BitunixAdapter(SpotAdapterBase):
                 for row in payload.get("asks", [])[:5]
             ],
             "observed_at": observed_at(payload.get("ts")),
+        }
+
+    def submit_live_quote_market(self, intent):
+        """Explicit quote-valued Market protocol; not a base-quantity sell.
+
+        This adapter does not open the product's Live acceptance gate. The caller
+        must separately establish the order's sizing/recovery and provider scope.
+        """
+        from django.conf import settings
+
+        from apps.operations.acceptance import market_provider_acceptance
+
+        from .market_wire import bitunix_quote_market_wire
+
+        if (
+            self.environment != "live"
+            or not settings.LIVE_TRADING_ENABLED
+            or not market_provider_acceptance(self.code)["accepted"]
+        ):
+            raise UnsupportedOperationError("bitunix_live_market_gate_closed")
+        if not self.validate_credentials().safe_for_trading:
+            raise UnsupportedOperationError("bitunix_market_scope_unverified")
+        body = bitunix_quote_market_wire(intent)
+        row = self._request("POST", "/api/spot/v1/order/place_order", body, signed=True)
+        if (
+            not isinstance(row, dict)
+            or not row.get("orderId")
+            or str(row.get("placeStatus")) != "1"
+            or str(row.get("side")) != str(body["side"])
+            or str(row.get("type")) != "2"
+            or provider_symbol(row.get("symbol")) != body["symbol"]
+            or decimal(row.get("volume")) != intent.amount
+        ):
+            raise InvalidProviderResponse("bitunix_market_ack_unverified")
+        return str(row["orderId"])
+
+    def read_market_deals(self, receipt):
+        """Cross-check matching fills and fee currencies by known provider ID.
+
+        Preserve unknown executed quote in the order-detail receipt: the deal
+        quantity unit is not explicit in the docs. Only publish a calculated
+        subtotal when the sum of match volumes equals the detail's base fill.
+        """
+        rows = self._request(
+            "POST",
+            "/api/spot/v1/order/deal/list",
+            {"orderId": receipt["order_id"], "symbol": provider_symbol(receipt["symbol"])},
+            signed=True,
+        )
+        if not isinstance(rows, list) or len(rows) > 1000:
+            raise InvalidProviderResponse("bitunix_market_deals_invalid")
+        seen, fees = set(), {}
+        amount = subtotal = Decimal("0")
+        for row in rows:
+            if not isinstance(row, dict) or not row.get("id") or str(row["id"]) in seen:
+                raise InvalidProviderResponse("bitunix_market_deal_identity_invalid")
+            seen.add(str(row["id"]))
+            if row.get("orderId") is not None and str(row["orderId"]) != receipt["order_id"]:
+                raise InvalidProviderResponse("bitunix_market_deal_order_mismatch")
+            volume, price = decimal(row.get("volume")), decimal(row.get("price"))
+            fee = decimal(row.get("fee"), allow_zero=True)
+            unit = str(row.get("feeCoin") or "").upper()
+            if (
+                not unit
+                or not unit.isascii()
+                or not unit.replace("_", "").isalnum()
+                or len(unit) > 32
+            ):
+                raise InvalidProviderResponse("bitunix_market_deal_fee_asset_invalid")
+            fees[unit] = fees.get(unit, Decimal("0")) + fee
+            amount += volume
+            subtotal += volume * price
+        if amount != receipt["filled_base"]:
+            raise InvalidProviderResponse("bitunix_market_deal_base_mismatch")
+        if receipt["fee_asset"] and receipt["fee_amount"] is not None:
+            if len(fees) != 1 or fees.get(receipt["fee_asset"]) != receipt["fee_amount"]:
+                raise InvalidProviderResponse("bitunix_market_deal_fee_mismatch")
+        return {
+            "filled_base": amount,
+            "calculated_quote_subtotal": subtotal,
+            "fees_by_asset": fees,
+            "match_count": len(seen),
+        }
+
+    def find_market_recovery_candidates(self, intent, start, end):
+        """List possible provider IDs for operator inspection, never bind an order.
+
+        Bitunix does not document a submitted client ID. Pair, time, direction
+        and size are only search filters, not proof of identity, even for one hit.
+        """
+        from datetime import timedelta
+
+        from .market_wire import bitunix_quote_market_wire
+
+        body = bitunix_quote_market_wire(intent)
+        if (
+            timezone.is_naive(start)
+            or timezone.is_naive(end)
+            or not start < end <= start + timedelta(minutes=5)
+        ):
+            raise InvalidProviderResponse("bitunix_market_recovery_window_invalid")
+        params = {
+            "symbol": body["symbol"],
+            "side": str(body["side"]),
+            "type": "2",
+            "startTime": start.isoformat(),
+            "endTime": end.isoformat(),
+            "pageSize": 100,
+        }
+        candidates = set()
+        for page in range(1, 3):
+            payload = self._request(
+                "POST", "/api/spot/v1/order/history/page", dict(params, page=page), signed=True
+            )
+            rows = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(rows, list) or len(rows) > 100:
+                raise InvalidProviderResponse("bitunix_market_history_invalid")
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise InvalidProviderResponse("bitunix_market_history_invalid")
+                stamp = (
+                    parse_datetime(row.get("ctime", ""))
+                    if isinstance(row.get("ctime"), str)
+                    else None
+                )
+                if stamp is None or timezone.is_naive(stamp):
+                    continue
+                if (
+                    start <= stamp <= end
+                    and str(row.get("side")) == params["side"]
+                    and str(row.get("type", row.get("orderType"))) == "2"
+                    and provider_symbol(row.get("symbol")) == body["symbol"]
+                    and row.get("orderId")
+                    and decimal(row.get("amount")) == intent.amount
+                ):
+                    candidates.add(str(row["orderId"]))
+            if len(rows) < 100:
+                break
+        return {"candidate_order_ids": tuple(sorted(candidates)), "identity_verified": False}
+
+    def recover_known_market_quote(self, intent, order_id):
+        """Read and validate a known exchange ID, never submit or infer missing ID."""
+        from .market_wire import bitunix_quote_market_wire
+
+        bitunix_quote_market_wire(intent)
+        if not order_id:
+            raise InvalidProviderResponse("bitunix_market_order_id_required")
+        receipt = self.read_market_detail(order_id)
+        if (
+            receipt["symbol"] != intent.symbol
+            or receipt["side"] != intent.side
+            or receipt["requested_quote"] != intent.amount
+        ):
+            raise InvalidProviderResponse("bitunix_market_recovery_mismatch")
+        return {
+            **receipt,
+            "deals": self.read_market_deals(receipt) if receipt["filled_base"] else None,
         }
 
     def read_market_detail(self, order_id):

@@ -3,6 +3,8 @@
 import base64
 import binascii
 import json
+from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -340,6 +342,153 @@ class NobitexAdapter(SpotAdapterBase):
         if receipt.client_order_id != client_order_id:
             raise InvalidProviderResponse("nobitex_client_id_mismatch")
         return receipt
+
+    def recover_market_order(self, *, client_order_id, symbol, created_at, external_order_id=""):
+        """Find terminal or open Market receipt with independent identity checks."""
+        receipt = self.fetch_historical_order_by_client_id(client_order_id, symbol, created_at)
+        if receipt.order_type != "market" or (
+            external_order_id and receipt.order_id != external_order_id
+        ):
+            raise InvalidProviderResponse("nobitex_recovery_identity_mismatch")
+        return self.enrich_market_trade_receipt(receipt)
+
+    def fetch_historical_order_by_client_id(self, client_order_id, symbol, created_at):
+        """Find an exact client ID even if the order has already closed.
+
+        Bounded, read-only search. A miss or ambiguous match is never rejection.
+        Require explicit provider identity and a real timestamp, not defaults.
+        """
+        if not client_order_id or timezone.is_naive(created_at):
+            raise InvalidProviderResponse("nobitex_invalid_recovery_identity")
+        base, quote = symbol.split("/", 1)
+        params = {
+            "status": "all",
+            "tradeType": "spot",
+            "details": 2,
+            "srcCurrency": base.lower(),
+            "dstCurrency": "rls" if quote == "IRT" else quote.lower(),
+            "order": "-created_at",
+            "pageSize": 100,
+        }
+        matches = []
+        for page in range(1, 3):
+            payload = self._request(
+                "GET", "/market/orders/list", dict(params, page=page), signed=True
+            )
+            rows = payload.get("orders")
+            if not isinstance(rows, list) or len(rows) > 100:
+                raise InvalidProviderResponse("nobitex_invalid_recovery_history")
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise InvalidProviderResponse("nobitex_invalid_recovery_history")
+                if row.get("clientOrderId") != client_order_id:
+                    continue
+                if (
+                    not all(
+                        row.get(k) is not None
+                        for k in (
+                            "id",
+                            "type",
+                            "execution",
+                            "status",
+                            "amount",
+                            "matchedAmount",
+                            "created_at",
+                        )
+                    )
+                    or row.get("isMyOrder") is False
+                ):
+                    raise InvalidProviderResponse("nobitex_incomplete_recovery_receipt")
+                raw_time = row["created_at"]
+                stamp = parse_datetime(raw_time) if isinstance(raw_time, str) else None
+                if stamp is None or timezone.is_naive(stamp):
+                    raise InvalidProviderResponse("nobitex_invalid_recovery_timestamp")
+                if (
+                    not created_at - timedelta(seconds=5)
+                    <= stamp
+                    <= min(
+                        timezone.now() + timedelta(seconds=5), created_at + timedelta(seconds=125)
+                    )
+                ):
+                    raise InvalidProviderResponse("nobitex_recovery_timestamp_mismatch")
+                # List results can report display names instead of ticker codes.
+                # Only trust exact codes or documented aliases; never infer blindly.
+                if not row.get("market"):
+                    aliases = {
+                        "BITCOIN": "BTC",
+                        "ETHEREUM": "ETH",
+                        "TETHER": "USDT",
+                        "LITECOIN": "LTC",
+                        "ریال": "IRT",
+                        "﷼": "IRT",
+                        "RLS": "IRT",
+                    }
+                    codes = [str(row.get(k, "")).upper() for k in ("srcCurrency", "dstCurrency")]
+                    pair = "/".join(aliases.get(code, code) for code in codes)
+                    if pair != symbol:
+                        raise InvalidProviderResponse("nobitex_recovery_symbol_mismatch")
+                    row = dict(row, market=pair)
+                receipt = self._nobitex_order(row)
+                if receipt.symbol != symbol:
+                    raise InvalidProviderResponse("nobitex_recovery_symbol_mismatch")
+                matches.append(receipt)
+            if len(rows) < 100:
+                break
+        if len(matches) != 1:
+            raise InvalidProviderResponse("nobitex_history_recovery_not_unique")
+        return matches[0]
+
+    def enrich_market_trade_receipt(self, receipt):
+        """Verify executed quote and optional fee unit from actual order-linked trades.
+
+        The trades list covers only recent trades. Incomplete pages never establish
+        totals, and an absent fee currency is retained as unknown.
+        """
+        if receipt.order_type != "market" or not receipt.filled_amount:
+            return receipt
+        base, quote = receipt.symbol.split("/", 1)
+        params = {"srcCurrency": base.lower(), "dstCurrency": quote.lower(), "pageSize": 100}
+        matched, seen = [], set()
+        for page in range(1, 3):
+            payload = self._request(
+                "GET", "/market/trades/list", dict(params, page=page), signed=True
+            )
+            rows = payload.get("trades")
+            if not isinstance(rows, list) or len(rows) > 100:
+                raise InvalidProviderResponse("nobitex_invalid_trade_history")
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise InvalidProviderResponse("nobitex_invalid_trade_history")
+                if str(row.get("orderId")) != receipt.order_id:
+                    continue
+                tid = str(row.get("id") or "")
+                if not tid or tid in seen or str(row.get("type", "")).lower() != receipt.side:
+                    raise InvalidProviderResponse("nobitex_invalid_trade_identity")
+                if str(row.get("market", "")).replace("-", "/").upper() != receipt.symbol:
+                    raise InvalidProviderResponse("nobitex_trade_symbol_mismatch")
+                seen.add(tid)
+                matched.append(row)
+            if payload.get("hasNext") is not True:
+                break
+        filled = sum((decimal(row.get("amount")) for row in matched), Decimal("0"))
+        if filled > receipt.filled_amount:
+            raise InvalidProviderResponse("nobitex_trade_fill_exceeds_order")
+        if filled != receipt.filled_amount:
+            return receipt  # Partial/expired history: preserve existing unknown fields.
+        total = sum((decimal(row.get("total")) for row in matched), Decimal("0"))
+        units = {str(row.get("feeCurrency") or "").upper() for row in matched}
+        # Do not sum fees in different assets or infer a unit.
+        if len(units) != 1:
+            return replace(receipt, filled_quote=total)
+        unit = next(iter(units)) or None
+        fee = sum((decimal(row.get("fee"), allow_zero=True) for row in matched), Decimal("0"))
+        if receipt.fee_amount is not None and receipt.fee_amount != fee:
+            raise InvalidProviderResponse("nobitex_trade_fee_mismatch")
+        if unit and receipt.fee_asset and unit != receipt.fee_asset:
+            raise InvalidProviderResponse("nobitex_trade_fee_asset_mismatch")
+        return replace(
+            receipt, filled_quote=total, fee_amount=fee, fee_asset=unit or receipt.fee_asset
+        )
 
     def submit_sandbox_market(self, intent):
         from .market_wire import sandbox_market_intent

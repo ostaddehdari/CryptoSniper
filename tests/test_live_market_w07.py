@@ -208,7 +208,9 @@ def test_durable_market_ack_persisted_before_readback(
             calls.append(intent)
             return "provider-123"
 
-        def fetch_order(self, order_id):
+        def recover_market_order(self, *, client_order_id, symbol, created_at, external_order_id):
+            assert client_order_id == order.client_order_id and symbol == market.symbol
+            order_id = external_order_id
             assert order_id == "provider-123"
             assert LiveSpotOrder.objects.get(pk=order.pk).external_order_id == order_id
             if readback_failure:
@@ -294,3 +296,69 @@ def test_mainnet_evidence_is_equivalent_not_a_bypass(monkeypatch):
         assert spot_provider_acceptance("bitunix")["status"] == "blocked"
         del data["mainnet_reconcile_receipt"]
         assert spot_provider_acceptance("weex")["status"] == "blocked"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("conflict", [False, True])
+def test_nobitex_unknown_market_recovery_never_submits(django_user_model, monkeypatch, conflict):
+    from apps.exchanges.live_orders import reconcile_live_spot_order
+    from apps.operations.models import RecoveryIssue
+
+    owner = django_user_model.objects.create_user(username="nobitex-history-fixture")
+    account, market = _live_account(owner)
+    order = LiveSpotOrder.objects.create(
+        owner=owner,
+        account=account,
+        market=market,
+        client_order_id="cs-history-fixture",
+        side="buy",
+        order_type="market",
+        amount=D("0.001"),
+        price=D("65000"),
+        state="uncertain",
+    )
+    if conflict:
+        LiveSpotOrder.objects.create(
+            owner=owner,
+            account=account,
+            market=market,
+            client_order_id="cs-other-fixture",
+            external_order_id="receipt-123",
+            side="buy",
+            order_type="market",
+            amount=D("0.001"),
+            price=D("65000"),
+            state="filled",
+        )
+
+    class FixtureAdapter:
+        def recover_market_order(self, *, client_order_id, symbol, created_at, external_order_id):
+            assert client_order_id == order.client_order_id and not external_order_id
+            return Order(
+                "receipt-123",
+                client_order_id,
+                symbol,
+                "buy",
+                "market",
+                D("0.001"),
+                None,
+                D("0.001"),
+                D("65000"),
+                OrderStatus.FILLED,
+                created_at,
+                fee_amount=D("0.01"),
+                fee_asset="USDT",
+                filled_quote=D("65"),
+            )
+
+    monkeypatch.setattr("apps.exchanges.live_orders.get_adapter", lambda *a, **k: FixtureAdapter())
+    assert reconcile_live_spot_order(order.pk) == ("discrepancy" if conflict else "recovered")
+    order.refresh_from_db()
+    if conflict:
+        assert order.state == "uncertain" and not order.external_order_id
+        assert RecoveryIssue.objects.filter(
+            account=account, code="provider_order_identity_conflict"
+        ).exists()
+    else:
+        assert order.state == "filled" and order.external_order_id == "receipt-123"
+        assert order.filled_quote == D("65") and order.provider_fee_asset == "USDT"

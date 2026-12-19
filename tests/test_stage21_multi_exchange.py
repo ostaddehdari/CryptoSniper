@@ -217,7 +217,7 @@ def test_lbank_hmac_headers_and_account_permissions():
     assert "lb-secret" not in body
 
 
-def test_bitunix_double_sha_signature_and_manual_no_withdrawal_gate():
+def test_bitunix_double_sha_signature_and_unverified_manual_confirmation():
     transport = FakeTransport({"/api/spot/v1/user/account": {"code": 0, "data": []}})
     adapter = BitunixAdapter(
         {
@@ -228,7 +228,9 @@ def test_bitunix_double_sha_signature_and_manual_no_withdrawal_gate():
         transport=transport,
         clock=lambda: 1700000000000,
     )
-    assert adapter.validate_credentials().safe_for_trading
+    report = adapter.validate_credentials()
+    assert report.can_read and not report.safe_for_trading
+    assert report.can_withdraw is None
     _, url, headers, _, _ = transport.calls[0]
     assert len(headers["sign"]) == 64
     assert "bx-secret" not in url and "bx-secret" not in headers["sign"]

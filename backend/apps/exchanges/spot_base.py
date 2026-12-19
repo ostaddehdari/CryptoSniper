@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from django.utils import timezone
 
@@ -27,6 +27,12 @@ from .adapters import (
 )
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # A signed request (especially a Testnet order) must never cross hosts.
+        return None
+
+
 class JsonHttpTransport:
     """Small stdlib HTTPS transport whose exceptions never include signed URLs."""
 
@@ -38,7 +44,7 @@ class JsonHttpTransport:
             payload = body.encode()
         request = Request(url, data=payload, headers=headers or {}, method=method)
         try:
-            with urlopen(request, timeout=timeout) as response:  # noqa: S310
+            with build_opener(_NoRedirect()).open(request, timeout=timeout) as response:  # noqa: S310
                 raw = response.read()
         except HTTPError as error:
             if error.code in {401, 403}:
@@ -120,6 +126,17 @@ class SpotAdapterBase(ExchangeAdapter):
         super().__init__(credentials, environment)
         self.transport = transport or JsonHttpTransport()
         self.clock = clock or (lambda: int(timezone.now().timestamp() * 1000))
+
+    def _endpoint(self):
+        # An unsupported sandbox must NEVER silently route to production.
+        if self.environment == "sandbox":
+            sandbox = getattr(self, "sandbox_url", None)
+            if not sandbox:
+                raise UnsupportedOperationError("provider_sandbox_unavailable")
+            return sandbox
+        if self.environment not in {"live", "paper"}:
+            raise UnsupportedOperationError("invalid_exchange_environment")
+        return self.base_url
 
     def _credentials(self, *, passphrase=False):
         key = self.credentials.get("api_key", "")

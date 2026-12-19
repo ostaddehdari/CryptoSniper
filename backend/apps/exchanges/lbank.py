@@ -11,6 +11,7 @@ from .adapters import (
     PermissionReport,
     Ticker,
     UnsafePermissionError,
+    UnsupportedOperationError,
     register_adapter,
 )
 from .spot_base import SpotAdapterBase, canonical_symbol, decimal, observed_at
@@ -26,6 +27,7 @@ class LbankAdapter(SpotAdapterBase):
         return str(symbol).replace("/", "_").lower()
 
     def _request(self, method, path, params=None, signed=False):
+        self._endpoint()
         params = dict(params or {})
         headers = {"Accept": "application/json", "User-Agent": "CryptoSniper/0.21"}
         if signed:
@@ -51,7 +53,7 @@ class LbankAdapter(SpotAdapterBase):
             )
         encoded = self._query(params)
         body = encoded if method == "POST" else None
-        url = self.base_url + path + (("?" + encoded) if encoded and method == "GET" else "")
+        url = self._endpoint() + path + (("?" + encoded) if encoded and method == "GET" else "")
         payload = self.transport.request(method, url, headers=headers, body=body, timeout=10)
         if not isinstance(payload, (dict, list)):
             raise InvalidProviderResponse("lbank_invalid_response")
@@ -163,6 +165,8 @@ class LbankAdapter(SpotAdapterBase):
 
     def place_order(self, **intent):
         order_type = str(intent["order_type"]).lower()
+        if order_type != "limit":
+            raise UnsupportedOperationError("lbank_market_quote_receipt_unverified")
         payload = self._request(
             "POST",
             "/v2/supplement/create_order.do",
@@ -179,6 +183,21 @@ class LbankAdapter(SpotAdapterBase):
         )
         item = payload.get("data", payload) if isinstance(payload, dict) else payload
         return self._lbank_order(item, intent)
+
+    def validate_market_order(self, intent):
+        from .market_wire import market_wire
+
+        # The documented test endpoint does not send the order to matching.
+        # It is deliberately separate from place_order and has no fallback.
+        payload = self._request(
+            "POST",
+            "/v2/supplement/create_order_test.do",
+            market_wire(self.code, intent),
+            signed=True,
+        )
+        if not isinstance(payload, dict) or not payload.get("order_id"):
+            raise InvalidProviderResponse("lbank_missing_test_receipt")
+        return {"status": "validated_only", "matched": False}
 
     def cancel_order(self, order_id):
         payload = self._request("POST", "/v2/cancel_order.do", {"order_id": order_id}, signed=True)

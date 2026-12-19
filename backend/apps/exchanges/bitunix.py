@@ -22,6 +22,7 @@ class BitunixAdapter(SpotAdapterBase):
     base_url = "https://openapi.bitunix.com"
 
     def _request(self, method, path, params=None, signed=False):
+        self._endpoint()
         params = dict(params or {})
         headers = {"Accept": "application/json", "User-Agent": "CryptoSniper/0.21"}
         query = self._query(dict(sorted(params.items()))) if method == "GET" else ""
@@ -48,7 +49,7 @@ class BitunixAdapter(SpotAdapterBase):
             headers["Content-Type"] = "application/json"
         payload = self.transport.request(
             method,
-            self.base_url + path + (("?" + query) if query else ""),
+            self._endpoint() + path + (("?" + query) if query else ""),
             headers=headers,
             body=body or None,
             timeout=10,
@@ -61,15 +62,14 @@ class BitunixAdapter(SpotAdapterBase):
         payload = self._request("GET", "/api/spot/v1/user/account", signed=True)
         if not isinstance(payload, list):
             raise InvalidProviderResponse("bitunix_invalid_account")
-        no_withdrawal = self.credentials.get("no_withdrawal_confirmed") == "true"
         return PermissionReport(
             can_read=True,
-            can_trade_spot=True,
+            can_trade_spot=False,
             can_trade_margin=False,
-            can_withdraw=False if no_withdrawal else None,
-            ip_restricted=self.credentials.get("ip_restricted_confirmed") == "true",
+            can_withdraw=None,
+            ip_restricted=None,
             account_reference="bitunix-spot",
-            notes=("مجوز برداشت Bitunix با تأیید تنظیم کلید توسط کاربر ثبت شده است.",),
+            notes=("bitunix_key_scope_unverified",),
         )
 
     def fetch_balance(self):
@@ -162,6 +162,8 @@ class BitunixAdapter(SpotAdapterBase):
         )
 
     def place_order(self, **intent):
+        if str(intent["order_type"]).lower() != "limit":
+            raise UnsupportedOperationError("bitunix_market_receipt_unit_unverified")
         payload = self._request(
             "POST",
             "/api/spot/v1/order/place_order",

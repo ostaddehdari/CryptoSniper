@@ -289,6 +289,42 @@ class NobitexAdapter(SpotAdapterBase):
         )
         return self._nobitex_order(payload.get("order", payload), intent)
 
+    def submit_sandbox_market(self, intent):
+        from .market_wire import sandbox_market_intent
+
+        if self.environment != "sandbox":
+            raise UnsupportedOperationError("nobitex_market_probe_requires_sandbox")
+        body = sandbox_market_intent(self.code, intent)
+        payload = self._request("POST", "/market/orders/add", body, signed=True)
+        row = payload.get("order", {})
+        if not isinstance(row, dict) or not row.get("id"):
+            raise InvalidProviderResponse("nobitex_missing_market_order_id")
+        return str(row["id"])
+
+    def read_sandbox_market(self, intent, order_id):
+        from .market_wire import sandbox_market_intent
+
+        if self.environment != "sandbox":
+            raise UnsupportedOperationError("nobitex_market_probe_requires_sandbox")
+        sandbox_market_intent(self.code, intent)
+        # Explicit provider id readback; no re-submit after unknown result.
+        receipt = self.fetch_order(order_id)
+        if (
+            receipt.order_id != str(order_id)
+            or receipt.symbol != intent.symbol
+            or receipt.side != intent.side
+            or receipt.order_type != "market"
+            or receipt.amount != intent.amount
+            or (receipt.client_order_id and receipt.client_order_id != intent.client_order_id)
+        ):
+            raise InvalidProviderResponse("nobitex_market_receipt_mismatch")
+        return {
+            "status": str(receipt.status),
+            "filled_base": str(receipt.filled_amount),
+            "filled_quote": None,
+            "average_price": str(receipt.average_price) if receipt.average_price else None,
+        }
+
     def cancel_order(self, order_id):
         payload = self._request(
             "POST",

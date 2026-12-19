@@ -52,7 +52,12 @@ def sync_exchange_account(account):
             environment=current.environment,
         )
         permission = adapter.validate_credentials()
-        markets = adapter.fetch_markets()
+        # Testnet rules and symbols must never overwrite the shared Live market catalog.
+        markets = (
+            []
+            if current.environment == UserExchangeAccount.Environment.SANDBOX
+            else adapter.fetch_markets()
+        )
         balances = adapter.fetch_balance()
     except (AdapterError, ValidationError, ImproperlyConfigured) as error:
         # Persist a bounded code in a separate transaction: raising from within
@@ -100,7 +105,7 @@ def _persist_sync(account_id, credential_marker, permission, markets, balances):
             and not AccountControl.objects.filter(account=locked, paused=True).exists()
         )
     else:
-        live_allowed = True
+        live_allowed = locked.environment == UserExchangeAccount.Environment.PAPER
     locked.trading_enabled = permission.safe_for_trading and live_allowed
     locked.status = (
         UserExchangeAccount.Status.CONNECTED

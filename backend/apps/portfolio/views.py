@@ -31,7 +31,7 @@ def dashboard_context(user, params):
         .order_by("pk")
     )
     selected = str(params.get("account", ""))
-    accounts = all_accounts
+    accounts = [a for a in all_accounts if a.environment != UserExchangeAccount.Environment.SANDBOX]
     if selected:
         account = get_object_or_404(
             UserExchangeAccount, pk=selected if selected.isdigit() else 0, owner=user

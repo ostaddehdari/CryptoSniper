@@ -295,3 +295,23 @@ class LiveSpotOrder(models.Model):
 
     def __str__(self):
         return f"{self.account.exchange.code}:{self.client_order_id}"
+
+
+class SandboxMarketProbe(models.Model):
+    """Separate durable sandbox-only evidence; never appears as a Live trade."""
+
+    account = models.ForeignKey(UserExchangeAccount, on_delete=models.PROTECT)
+    request_id = models.UUIDField(unique=True)
+    symbol = models.CharField(max_length=48)
+    side = models.CharField(max_length=4)
+    amount = models.DecimalField(max_digits=32, decimal_places=16)
+    amount_unit = models.CharField(max_length=5)
+    reference_price = models.DecimalField(max_digits=32, decimal_places=16)
+    state = models.CharField(max_length=16, default="submitting")
+    external_order_id = models.CharField(max_length=120, blank=True)
+    result = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Sandbox Market · {self.side} · {self.state}"

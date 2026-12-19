@@ -170,7 +170,7 @@ def test_provider_read_submit_cancel_and_reconcile_contract_fixture(code):
     adapter = get_adapter(code, credentials=credentials)
     adapter.transport = transport
     permissions = adapter.validate_credentials()
-    if code == "nobitex":
+    if code in {"nobitex", "bitunix"}:
         # A wallet read does not prove Spot access or the absence of withdrawal rights.
         assert permissions.can_read and not permissions.safe_for_trading
         assert permissions.can_withdraw is None

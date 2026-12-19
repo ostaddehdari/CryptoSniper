@@ -5,7 +5,7 @@ import time
 from decimal import Decimal
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from django.utils import timezone
 
@@ -23,11 +23,17 @@ from .adapters import (
 )
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # A signed request (especially a Testnet order) must never cross hosts.
+        return None
+
+
 class JsonTransport:
     def request(self, method, url, headers=None, timeout=10):
         request = Request(url, headers=headers or {}, method=method)
         try:
-            with urlopen(request, timeout=timeout) as response:  # noqa: S310
+            with build_opener(_NoRedirect()).open(request, timeout=timeout) as response:  # noqa: S310
                 payload = response.read()
         except HTTPError as error:
             if error.code in {401, 403}:
@@ -47,6 +53,7 @@ class BinanceAdapter(ExchangeAdapter):
 
     code = "binance"
     base_url = "https://api.binance.com"
+    sandbox_url = "https://testnet.binance.vision"
 
     def __init__(self, credentials=None, environment="live", transport=None, clock=None):
         super().__init__(credentials, environment)
@@ -60,7 +67,17 @@ class BinanceAdapter(ExchangeAdapter):
             raise AuthenticationError("API Key و Secret لازم است.")
         return api_key, secret
 
-    def _request(self, path, params=None, signed=False):
+    def _endpoint(self):
+        if self.environment == "sandbox":
+            return self.sandbox_url
+        if self.environment not in {"live", "paper"}:
+            raise UnsupportedOperationError("invalid_exchange_environment")
+        return self.base_url
+
+    def _request(self, path, params=None, signed=False, *, method="GET"):
+        endpoint = self._endpoint()
+        if method != "GET" and self.environment != "sandbox":
+            raise UnsupportedOperationError("binance_non_read_requires_sandbox")
         params = dict(params or {})
         headers = {"Accept": "application/json", "User-Agent": "CryptoSniper/0.3"}
         if signed:
@@ -72,13 +89,27 @@ class BinanceAdapter(ExchangeAdapter):
             headers["X-MBX-APIKEY"] = api_key
         else:
             query = urlencode(params)
-        url = self.base_url + path + ("?" + query if query else "")
-        response = self.transport.request("GET", url, headers=headers, timeout=10)
+        url = endpoint + path + ("?" + query if query else "")
+        response = self.transport.request(method, url, headers=headers, timeout=10)
         if not isinstance(response, (dict, list)):
             raise InvalidProviderResponse("ساختار پاسخ Binance معتبر نیست.")
         return response
 
     def validate_credentials(self):
+        if self.environment == "sandbox":
+            payload = self._request("/api/v3/account", signed=True)
+            if not isinstance(payload, dict) or not isinstance(payload.get("balances"), list):
+                raise InvalidProviderResponse("binance_testnet_invalid_account")
+            return PermissionReport(
+                can_read=True,
+                can_trade_spot=(
+                    payload.get("canTrade") is True and "SPOT" in payload.get("permissions", [])
+                ),
+                can_trade_margin=False,
+                can_withdraw=None,  # Not a verified production key scope.
+                ip_restricted=None,
+                notes=("binance_testnet_virtual_account",),
+            )
         payload = self._request("/sapi/v1/account/apiRestrictions", signed=True)
         required = {"enableReading", "enableWithdrawals", "enableSpotAndMarginTrading"}
         if not isinstance(payload, dict) or required - set(payload):
@@ -92,7 +123,7 @@ class BinanceAdapter(ExchangeAdapter):
             can_read=payload["enableReading"] is True,
             can_trade_spot=can_trade,
             can_trade_margin=can_trade and payload.get("enableMargin") is True,
-            can_withdraw=False,
+            can_withdraw=False if payload["enableWithdrawals"] is False else None,
             ip_restricted=payload.get("ipRestrict"),
             account_reference=str(payload.get("createTime", "")),
             notes=("اعتبارسنجی فقط‌خواندنی انجام شد؛ ارسال سفارش در S03 غیرفعال است.",),
@@ -192,6 +223,74 @@ class BinanceAdapter(ExchangeAdapter):
 
     def place_order(self, **intent):
         return self._writes_disabled()
+
+    def validate_market_order(self, intent):
+        from .market_wire import sandbox_market_intent
+
+        if self.environment != "sandbox":
+            raise UnsupportedOperationError("binance_test_requires_sandbox")
+        payload = self._request(
+            "/api/v3/order/test",
+            sandbox_market_intent(self.code, intent),
+            signed=True,
+            method="POST",
+        )
+        if payload != {}:
+            raise InvalidProviderResponse("binance_unexpected_test_receipt")
+        return {"status": "validated_only", "matched": False}
+
+    def submit_sandbox_market(self, intent):
+        from .market_wire import sandbox_market_intent
+
+        if self.environment != "sandbox":
+            raise UnsupportedOperationError("binance_market_probe_requires_sandbox")
+        body = sandbox_market_intent(self.code, intent)
+        payload = self._request(
+            "/api/v3/order", {**body, "newOrderRespType": "FULL"}, signed=True, method="POST"
+        )
+        if not isinstance(payload, dict) or not payload.get("orderId"):
+            raise InvalidProviderResponse("binance_missing_market_order_id")
+        return str(payload["orderId"])
+
+    def read_sandbox_market(self, intent, order_id):
+        from .market_wire import sandbox_market_intent
+
+        if self.environment != "sandbox":
+            raise UnsupportedOperationError("binance_market_probe_requires_sandbox")
+        body = sandbox_market_intent(self.code, intent)
+        payload = self._request(
+            "/api/v3/order", {"symbol": body["symbol"], "orderId": order_id}, signed=True
+        )
+        if (
+            not isinstance(payload, dict)
+            or str(payload.get("orderId")) != str(order_id)
+            or payload.get("symbol") != body["symbol"]
+            or payload.get("side") != body["side"]
+            or payload.get("type") != "MARKET"
+            or payload.get("clientOrderId") != body["newClientOrderId"]
+        ):
+            raise InvalidProviderResponse("binance_market_receipt_mismatch")
+        from .spot_base import decimal
+
+        filled = decimal(payload.get("executedQty"), allow_zero=True)
+        quote = decimal(payload.get("cummulativeQuoteQty"), allow_zero=True)
+        status = payload.get("status")
+        if status not in {
+            "NEW",
+            "PARTIALLY_FILLED",
+            "FILLED",
+            "CANCELED",
+            "EXPIRED",
+            "EXPIRED_IN_MATCH",
+            "REJECTED",
+        }:
+            raise InvalidProviderResponse("binance_unknown_market_status")
+        return {
+            "status": status,
+            "filled_base": str(filled),
+            "filled_quote": str(quote),
+            "average_price": str(quote / filled) if filled else None,
+        }
 
     def cancel_order(self, order_id):
         return self._writes_disabled()

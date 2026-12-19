@@ -279,6 +279,8 @@ def _save_generic(account, kind, payload):
 
 def observe_external_account(account):
     """Refresh bounded read-only observations for every supported real Spot adapter."""
+    if account.environment == "sandbox":
+        return "sandbox_probes_isolated"
     if account.exchange.adapter_code == "binance":
         return _observe_binance(account)
     if (

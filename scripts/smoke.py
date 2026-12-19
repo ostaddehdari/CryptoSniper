@@ -35,6 +35,7 @@ from django.contrib.auth import get_user_model  # noqa: E402
 from django.core.cache import cache  # noqa: E402
 from django.core.management import call_command  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
+from smoke_market_chart import main as market_chart_smoke  # noqa: E402
 
 
 def wait_for(check, seconds=45):
@@ -130,7 +131,13 @@ def main():
             wait_for(lambda: bool(cache.get("worker_heartbeat")))
             print("PASS Beat dispatched heartbeat to maintenance Worker")
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch()
+                browser = playwright.chromium.launch(
+                    **(
+                        {"executable_path": os.environ["CHROMIUM_EXECUTABLE"]}
+                        if os.environ.get("CHROMIUM_EXECUTABLE")
+                        else {}
+                    )
+                )
                 errors = []
                 context = browser.new_context(viewport={"width": 1440, "height": 1000})
                 page = context.new_page()
@@ -625,4 +632,5 @@ def main():
 
 
 if __name__ == "__main__":
+    market_chart_smoke()
     main()

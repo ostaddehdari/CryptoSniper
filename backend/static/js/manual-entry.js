@@ -112,7 +112,7 @@
   function drawChart(payload) {
     chartPayload = payload;
     const levels = [["Entry", entry?.value, "entry"], ["SL", form?.elements.namedItem("stop_loss")?.value, "sl"],
-      ...["tp1", "tp2", "tp3"].map(name => [name.toUpperCase(), form?.elements.namedItem(name)?.value, "tp"])]
+      ...["tp1", "tp2", "tp3", "tp4"].map(name => [name.toUpperCase(), form?.elements.namedItem(name)?.value, "tp"])]
       .filter(([, value]) => Number.isFinite(Number(value)) && Number(value) > 0)
       .map(([label, price, kind]) => ({label, price, kind}));
     window.CryptoSniperChart?.render(chart, chartStatus, payload, levels);
@@ -177,11 +177,19 @@
       const url = new URL(root.dataset.chartUrl, window.location.origin);
       url.searchParams.set("market", market.value);
       url.searchParams.set("interval", chartInterval?.value || "5m");
-      url.searchParams.set("bars", "120");
+      url.searchParams.set("bars", "300");
       const response = await fetch(url, {headers: {"Accept": "application/json"}});
       if (!response.ok) throw new Error("chart_unavailable");
       const payload = await response.json();
-      if (requestId === chartRequest) drawChart(payload);
+      if (requestId === chartRequest) {
+        drawChart(payload);
+        window.CryptoSniperChart?.setHistoryLoader(chart, async before => {
+          const older = new URL(url); older.searchParams.set("before", before);
+          const result = await fetch(older, {headers:{Accept:"application/json"}});
+          if (!result.ok) throw new Error("history_unavailable");
+          return result.json();
+        });
+      }
     } catch (_) {
       if (requestId === chartRequest) chartStatus.textContent = "نمودار این بازار اکنون در دسترس نیست.";
     }
@@ -219,14 +227,14 @@
   }
 
   account.addEventListener("change", () => {
-    context = null;
+    context = null; chartPayload = null; window.CryptoSniperChart?.reset(chart,chartStatus);
     if (entry) entry.value = "";
     updateMarkets();
     refresh();
     refreshChart();
   });
   market.addEventListener("change", () => {
-    context = null;
+    context = null; chartPayload = null; window.CryptoSniperChart?.reset(chart,chartStatus);
     if (entry) entry.value = "";
     const selected = market.selectedOptions[0];
     if (search && selected?.value) search.value = selected.textContent.trim();
@@ -240,8 +248,8 @@
   applyFixedLoss?.addEventListener("click", setCapitalForLoss);
   form?.addEventListener("change", showDistances);
   mode?.addEventListener("change", updateMode);
-  chartInterval?.addEventListener("change", refreshChart);
-  form?.addEventListener("input", () => { if (chartPayload) drawChart(chartPayload); });
+  chartInterval?.addEventListener("change", () => {chartPayload=null; window.CryptoSniperChart?.reset(chart,chartStatus); refreshChart();});
+  form?.addEventListener("input", () => { if (chartPayload && String(chartPayload.market?.id)===String(market.value)) drawChart(chartPayload); });
   trailing?.addEventListener("change", updateTrailing);
   document.addEventListener("click", e => {
     if (results && search && !results.contains(e.target) && e.target !== search) results.hidden = true;
@@ -255,5 +263,5 @@
   updateTrailing();
   updateMode();
   refreshChart();
-  window.setInterval(() => { if (!document.hidden) refreshChart(); }, 30000);
+  window.setInterval(() => { if (!document.hidden) { refreshChart(); if (mode?.value === "market") refresh(); } }, 10000);
 })();

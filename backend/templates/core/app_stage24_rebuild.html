@@ -78,7 +78,7 @@
       <div class="s24-panel-head">
         <div><strong data-newtrade-symbol>بازار را انتخاب کنید</strong><small data-newtrade-exchange>—</small></div>
         <div class="s24-segment compact" data-newtrade-interval>
-          <button type="button" data-interval="1m">1m</button><button type="button" data-interval="5m" class="active">5m</button><button type="button" data-interval="15m">15m</button><button type="button" data-interval="1h">1h</button><button type="button" data-interval="4h">4h</button>
+          <button type="button" data-interval="1m">1m</button><button type="button" data-interval="5m" class="active">5m</button><button type="button" data-interval="15m">15m</button><button type="button" data-interval="1h">1h</button><button type="button" data-interval="4h">4h</button><button type="button" data-interval="1d">1d</button>
         </div>
       </div>
       <div class="s24-chart-wrap tall"><canvas data-newtrade-chart></canvas><div class="s24-empty" data-newtrade-empty>ابتدا حساب صرافی و سپس بازار را انتخاب کنید.</div></div>
@@ -139,4 +139,4 @@
 </div>
 <form class="s24-csrf" aria-hidden="true">{% csrf_token %}</form>
 {% endblock %}
-{% block extra_scripts %}{{ block.super }}<script src="{% static 'js/stage24-rebuild.js' %}" defer></script>{% endblock %}
+{% block extra_scripts %}{{ block.super }}<script src="{% static 'js/spot-chart.js' %}" defer></script><script src="{% static 'js/stage24-rebuild.js' %}" defer></script>{% endblock %}

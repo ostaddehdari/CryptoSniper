@@ -15,4 +15,5 @@
     <article class="s24-panel"><div class="s24-panel-head"><strong>مشاهدات خارجی</strong><span class="s24-status">READ ONLY</span></div><div class="s24-trade-detail">{% for item in external %}<a class="s24-fact" href="{% url 'external-detail' item.pk %}"><span>{{ item.kind }}</span><strong dir="ltr">{{ item.external_id }}</strong></a>{% empty %}<div class="s24-empty-inline">مشاهده خارجی ثبت نشده است.</div>{% endfor %}</div></article>
   </div>
 </section>
+<section class="s24-panel"><h2>خطاهای تاریخچه بازار</h2>{% for item in market_history_errors %}<p>{{ item.created_at }} · {{ item.metadata.provider }} · {{ item.metadata.market }} · {{ item.metadata.interval }} · {{ item.metadata.reason }}</p>{% empty %}<p>خطای ثبت‌شده‌ای وجود ندارد.</p>{% endfor %}</section>
 {% endblock %}

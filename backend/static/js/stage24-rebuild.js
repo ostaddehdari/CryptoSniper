@@ -183,103 +183,36 @@
     return { ctx, width, height };
   }
 
-  function drawChart(canvas, payload, emptyNode) {
-    if (!canvas) return;
-    const candles = payload?.candles || [];
-    if (!candles.length) {
-      if (emptyNode) { emptyNode.hidden = false; emptyNode.textContent = "داده کندل برای این بازار در دسترس نیست."; }
-      const { ctx, width, height } = resizeCanvas(canvas);
-      ctx.clearRect(0, 0, width, height);
-      return;
-    }
-    if (emptyNode) emptyNode.hidden = true;
-    const { ctx, width, height } = resizeCanvas(canvas);
-    ctx.clearRect(0, 0, width, height);
-
-    const left = 16, right = 74, top = 18, bottom = 32;
-    const cw = width - left - right, ch = height - top - bottom;
-    const levels = payload.overlay?.levels || [];
-    let min = Math.min(...candles.map((c) => c.low), ...levels.map((l) => Number(l.price)).filter(Number.isFinite));
-    let max = Math.max(...candles.map((c) => c.high), ...levels.map((l) => Number(l.price)).filter(Number.isFinite));
-    if (!(max > min)) { max += 1; min -= 1; }
-    const pad = (max - min) * 0.08;
-    min -= pad; max += pad;
-    const y = (price) => top + (max - price) / (max - min) * ch;
-    const x = (index) => left + (index + .5) / candles.length * cw;
-
-    ctx.strokeStyle = "#edf1f6"; ctx.lineWidth = 1;
-    ctx.font = "10px Arial"; ctx.fillStyle = "#8895a8";
-    for (let i = 0; i <= 5; i++) {
-      const yy = top + ch * i / 5;
-      ctx.beginPath(); ctx.moveTo(left, yy); ctx.lineTo(left + cw, yy); ctx.stroke();
-      const price = max - (max - min) * i / 5;
-      ctx.fillText(n(price), left + cw + 7, yy + 3);
-    }
-
-    const step = Math.max(2, cw / candles.length);
-    const bodyW = Math.max(2, Math.min(8, step * .62));
-    candles.forEach((c, i) => {
-      const xx = x(i);
-      const up = c.close >= c.open;
-      const color = up ? "#14a36f" : "#e05260";
-      ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(xx, y(c.high)); ctx.lineTo(xx, y(c.low)); ctx.stroke();
-      const yo = y(c.open), yc = y(c.close);
-      ctx.fillRect(xx - bodyW / 2, Math.min(yo, yc), bodyW, Math.max(1.5, Math.abs(yo - yc)));
-    });
-
-    levels.forEach((level) => {
-      const price = Number(level.price);
-      if (!Number.isFinite(price)) return;
-      const yy = y(price);
-      const color = colors[level.kind] || (String(level.kind).startsWith("tp") ? colors.tp : colors.default);
-      ctx.save();
-      ctx.strokeStyle = color; ctx.globalAlpha = .8; ctx.setLineDash([6, 5]);
-      ctx.beginPath(); ctx.moveTo(left, yy); ctx.lineTo(left + cw, yy); ctx.stroke();
-      ctx.setLineDash([]); ctx.globalAlpha = 1; ctx.fillStyle = color;
-      ctx.font = "700 10px Arial"; ctx.fillText(level.label || level.kind, left + cw + 7, yy - 5);
-      ctx.restore();
-    });
-
-    const markers = payload.overlay?.markers || [];
-    const times = candles.map((c) => Number(c.time));
-    const intervalSeconds = {"1m":60,"5m":300,"15m":900,"1h":3600,"4h":14400,"1d":86400}[payload.interval] || 300;
-    markers.forEach((marker) => {
-      const mt = Number(marker.time);
-      if (!Number.isFinite(mt) || mt < times[0] || mt >= times[times.length - 1] + intervalSeconds) return;
-      let idx = 0, dist = Infinity;
-      times.forEach((time, i) => {
-        const d = Math.abs(time - mt);
-        if (d < dist) { dist = d; idx = i; }
-      });
-      const xx = x(idx);
-      const kind = String(marker.kind || "default");
-      const level = levels.find((l) => l.kind === kind);
-      const yy = level ? y(Number(level.price)) : y(candles[idx].close);
-      const color = colors[kind] || (kind.startsWith("tp") ? colors.tp : colors.default);
-      ctx.save();
-      ctx.strokeStyle = color; ctx.globalAlpha = .55; ctx.setLineDash([3, 5]);
-      ctx.beginPath(); ctx.moveTo(xx, top); ctx.lineTo(xx, top + ch); ctx.stroke();
-      ctx.setLineDash([]); ctx.globalAlpha = 1;
-      ctx.beginPath(); ctx.arc(xx, yy, 5.5, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill();
-      ctx.lineWidth = 3; ctx.strokeStyle = color; ctx.stroke();
-      ctx.fillStyle = color; ctx.font = "700 9px Arial"; ctx.fillText(marker.label || kind, Math.min(xx + 7, left + cw - 35), Math.max(top + 10, yy - 8));
-      ctx.restore();
-    });
-
-    ctx.fillStyle = "#9aa6b7"; ctx.font = "9px Arial";
-    const labelCount = Math.min(5, candles.length);
-    for (let i = 0; i < labelCount; i++) {
-      const idx = Math.floor(i * (candles.length - 1) / Math.max(1, labelCount - 1));
-      const date = new Date(candles[idx].time * 1000);
-      ctx.fillText(date.toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit" }), x(idx) - 18, height - 10);
-    }
+  const chartRequests = new WeakMap();
+  const chartPayloads = new WeakMap();
+  const chartStatuses = new WeakMap();
+  function manualLevels() {
+    const form=qs("[data-newtrade-form]");
+    return [["entry_price","Entry","entry"],["tp1","TP1","tp1"],["tp2","TP2","tp2"],
+      ["tp3","TP3","tp3"],["tp4","TP4","tp4"],["stop_loss","SL","sl"]]
+      .map(([name,label,kind])=>({label,kind,price:form?.elements.namedItem(name)?.value}))
+      .filter(row=>Number.isFinite(Number(row.price))&&Number(row.price)>0);
   }
-
-  async function chartFor(params, canvas, empty) {
-    const query = new URLSearchParams(params);
-    const payload = await api(appPath("/api/v1/markets/chart/?") + query.toString());
-    drawChart(canvas, payload, empty);
+  function drawChart(canvas,payload,emptyNode) {
+    if(!canvas)return;
+    let status=chartStatuses.get(canvas);
+    if(!status){status=document.createElement("p");status.className="s24-muted";status.setAttribute("role","status");
+      canvas.closest(".s24-chart-wrap").after(status);chartStatuses.set(canvas,status);}
+    if(emptyNode)emptyNode.hidden=Boolean(payload.candles?.length);
+    chartPayloads.set(canvas,payload);
+    window.CryptoSniperChart.render(canvas,status,payload,canvas.hasAttribute("data-newtrade-chart")?manualLevels():null);
+  }
+  async function chartFor(params,canvas,empty) {
+    const ticket=(chartRequests.get(canvas)||0)+1;chartRequests.set(canvas,ticket);
+    const path=appPath("/api/v1/markets/chart/?");
+    const payload=await api(path+new URLSearchParams(params).toString());
+    if(chartRequests.get(canvas)!==ticket)return null;
+    if(canvas.hasAttribute("data-newtrade-chart") &&
+       (!state.market||Number(state.market.id)!==Number(params.market)||state.interval!==params.interval))return null;
+    if(canvas.hasAttribute("data-signal-chart") && Number(state.selectedSignal?.id)!==Number(params.signal))return null;
+    if(canvas.hasAttribute("data-trade-chart") && (Number(state.selectedTrade?.market_id)!==Number(params.market)||((params.trade||params.external)&&Number(state.selectedTrade?.id)!==Number(params.trade||params.external))))return null;
+    drawChart(canvas,payload,empty);
+    window.CryptoSniperChart.setHistoryLoader(canvas,before=>api(path+new URLSearchParams({...params,before}).toString()));
     return payload;
   }
 
@@ -410,7 +343,7 @@
       qs("[data-signal-detail]").innerHTML = signalScheme(detail);
       if (item.market_id) {
         await chartFor(
-          { market: item.market_id, signal: item.id, interval: "5m", bars: 180 },
+          { market: item.market_id, signal: item.id, interval: "5m", bars: 300 },
           qs("[data-signal-chart]"), qs("[data-signal-chart-empty]")
         );
       } else {
@@ -490,7 +423,7 @@
       empty.hidden = false; empty.textContent = "برای این رکورد خارجی هنوز بازار متناظر همگام نشده است.";
       drawChart(canvas, { candles: [] }, empty); return;
     }
-    const params = { market: row.market_id, interval: "5m", bars: 180 };
+    const params = { market: row.market_id, interval: "5m", bars: 300 };
     if (row.kind === "paper") params.trade = row.id;
     if (row.kind === "external") params.external = row.id;
     try { await chartFor(params, canvas, empty); } catch (error) { empty.hidden = false; empty.textContent = error.message; }
@@ -515,6 +448,10 @@
   let marketTimer = null;
 
   function chooseMarket(button) {
+    const canvas=qs("[data-newtrade-chart]");chartPayloads.delete(canvas);
+    window.CryptoSniperChart.reset(canvas,chartStatuses.get(canvas));
+    qs("[data-newtrade-form] [name=entry_price]").value="";
+    qs("[data-newtrade-empty]").hidden=false;qs("[data-newtrade-empty]").textContent="در حال دریافت نمودار بازار…";
     state.market = {
       id: Number(button.dataset.marketId),
       symbol: button.dataset.marketSymbol,
@@ -561,9 +498,10 @@
     if (!state.market) return;
     try {
       const payload = await chartFor(
-        { market: state.market.id, interval: state.interval, bars: 220 },
+        { market: state.market.id, interval: state.interval, bars: 300 },
         qs("[data-newtrade-chart]"), qs("[data-newtrade-empty]")
       );
+      if (!payload) return;
       const provider = qs("[data-market-provider]");
       if (provider) provider.textContent = (payload.provider_label || payload.provider || "داده عمومی بازار") + (payload.quote?.observed_at ? " · " + faDate(payload.quote.observed_at) : "");
       const label = qs("[data-market-live-label]");
@@ -574,8 +512,9 @@
       const entry = qs('[data-newtrade-form] [name="entry_price"]');
       if (entry && qs('[data-newtrade-form] [name="entry_mode"]')?.value === "market") {
         entry.value = payload.quote?.price && !payload.quote.stale ? payload.quote.price : "";
-      } else if (last && entry && !entry.value) entry.value = last.close;
+      } else if (entry && !entry.value && payload.quote?.price && !payload.quote.stale) entry.value = payload.quote.price;
       updateNewTradeDistances();
+      drawChart(qs("[data-newtrade-chart]"),payload,qs("[data-newtrade-empty]"));
     } catch (error) {
       qs("[data-newtrade-empty]").hidden = false;
       qs("[data-newtrade-empty]").textContent = error.message;
@@ -645,7 +584,7 @@
       if (document.hidden) return;
       if (state.route === "overview") loadOverview();
       if (state.route === "inbox" && state.selectedSignal?.market_id) {
-        chartFor({ market: state.selectedSignal.market_id, signal: state.selectedSignal.id, interval: "5m", bars: 180 }, qs("[data-signal-chart]"), qs("[data-signal-chart-empty]")).catch(()=>{});
+        chartFor({ market: state.selectedSignal.market_id, signal: state.selectedSignal.id, interval: "5m", bars: 300 }, qs("[data-signal-chart]"), qs("[data-signal-chart-empty]")).catch(()=>{});
       }
       if (state.route === "trades" && state.selectedTrade?.market_id) selectTrade(state.selectedTrade);
       if (state.route === "newtrade" && state.market) loadNewTradeChart();
@@ -691,6 +630,10 @@
   });
   qs("[data-account-select]")?.addEventListener("change", () => {
     state.market = null;
+    const chart=qs("[data-newtrade-chart]");chartRequests.set(chart,(chartRequests.get(chart)||0)+1);
+    chartPayloads.delete(chart);window.CryptoSniperChart.reset(chart,chartStatuses.get(chart));
+    qs("[data-newtrade-empty]").hidden=false;qs("[data-newtrade-empty]").textContent="ابتدا بازار انتخاب شود.";
+    qs("[data-newtrade-form] [name=entry_price]").value="";
     qs("[data-market-hidden]").value = "";
     qs("[data-market-search]").value = "";
     qs("[data-newtrade-symbol]").textContent = "بازار را انتخاب کنید";
@@ -702,7 +645,11 @@
     clearTimeout(marketTimer); marketTimer = setTimeout(() => searchMarkets(e.target.value), 180);
   });
   qs("[data-newtrade-form]")?.addEventListener("submit", submitTrade);
-  qs("[data-newtrade-form]")?.addEventListener("input", updateNewTradeDistances);
+  qs("[data-newtrade-form]")?.addEventListener("input", () => {
+    updateNewTradeDistances();const canvas=qs("[data-newtrade-chart]"),payload=chartPayloads.get(canvas);
+    if(payload&&Number(payload.market?.id)===Number(state.market?.id)&&payload.interval===state.interval)
+      drawChart(canvas,payload,qs("[data-newtrade-empty]"));
+  });
   qs('[data-newtrade-form] [name="entry_mode"]')?.addEventListener("change", updateNewTradeMode);
   window.addEventListener("hashchange", route);
   window.addEventListener("resize", () => {

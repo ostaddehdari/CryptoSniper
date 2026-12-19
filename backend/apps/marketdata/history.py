@@ -1,6 +1,7 @@
 """Public historical-candle acquisition with strict normalization and bounded pages."""
 
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
@@ -18,6 +19,18 @@ BITUNIX_KLINES = "https://openapi.bitunix.com/api/spot/v1/market/kline/history"
 NOBITEX_KLINES = "https://apiv2.nobitex.ir/market/udf/history"
 BITUNIX_INTERVALS = {"1m": "1", "5m": "5", "15m": "15", "1h": "60", "4h": "240", "1d": "D"}
 NOBITEX_INTERVALS = BITUNIX_INTERVALS
+LBANK_KLINES = "https://api.lbank.info/v2/kline.do"
+WEEX_KLINES = "https://api-spot.weex.com/api/v3/market/historyKlines"
+OURBIT_KLINES = "https://api.ourbit.com/api/v3/klines"
+LBANK_INTERVALS = {
+    "1m": "minute1",
+    "5m": "minute5",
+    "15m": "minute15",
+    "1h": "hour1",
+    "4h": "hour4",
+    "1d": "day1",
+}
+OURBIT_INTERVALS = {"1m": "1m", "5m": "5m", "15m": "15m", "1h": "60m", "4h": "4h", "1d": "1d"}
 INTERVAL_MS = {
     "1m": 60_000,
     "5m": 300_000,
@@ -28,18 +41,35 @@ INTERVAL_MS = {
 }
 
 
+class HistoryError(ValidationError):
+    def __init__(self, code):
+        self.history_code = code
+        super().__init__("دریافت تاریخچه عمومی بازار ناموفق بود.", code=code)
+
+
 class PublicJsonTransport:
     def request(self, method, url, timeout=15):
         request = Request(
             url,
             method=method,
-            headers={"Accept": "application/json", "User-Agent": "CryptoSniper/0.22"},
+            headers={"Accept": "application/json", "User-Agent": "CryptoSniper/0.31"},
         )
-        try:
-            with urlopen(request, timeout=timeout) as response:  # noqa: S310
-                return json.loads(response.read())
-        except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as error:
-            raise ValidationError("دریافت تاریخچه عمومی بازار ناموفق بود.") from error
+        for attempt in range(2):
+            try:
+                with urlopen(request, timeout=min(timeout, 5)) as response:  # noqa: S310
+                    return json.loads(response.read(4_000_001), parse_float=Decimal)
+            except HTTPError as error:
+                code = f"http_{error.code}"
+                # Do not retry rate-limited, forbidden or malformed requests.
+                transient = 500 <= error.code < 600
+            except (URLError, TimeoutError):
+                code, transient = "network_timeout", True
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                code, transient = "invalid_json", False
+            if not transient or attempt == 1:
+                raise HistoryError(code)
+            time.sleep(0.25)
+        raise HistoryError("unavailable")
 
 
 def _decimal(value):
@@ -109,6 +139,7 @@ def fetch_bitunix_history(symbol, start, end, *, interval="1h", limit=300, trans
                 volume=_decimal(item.get("volume", 0)),
             )
         )
+    candles = list({row.open_time: row for row in candles}.values())
     HistoricalCandle.objects.bulk_create(
         candles,
         update_conflicts=True,
@@ -119,6 +150,7 @@ def fetch_bitunix_history(symbol, start, end, *, interval="1h", limit=300, trans
             "low_price",
             "close_price",
             "volume",
+            "fetched_at",
         ),
         unique_fields=("provider", "symbol", "interval", "open_time"),
     )
@@ -179,6 +211,7 @@ def fetch_nobitex_history(symbol, start, end, *, interval="1h", limit=300, trans
                 volume=volume,
             )
         )
+    candles = list({row.open_time: row for row in candles}.values())
     HistoricalCandle.objects.bulk_create(
         candles,
         update_conflicts=True,
@@ -189,6 +222,7 @@ def fetch_nobitex_history(symbol, start, end, *, interval="1h", limit=300, trans
             "low_price",
             "close_price",
             "volume",
+            "fetched_at",
         ),
         unique_fields=("provider", "symbol", "interval", "open_time"),
     )
@@ -214,31 +248,37 @@ def fetch_binance_history(symbol, start, end, *, interval="1h", transport=None, 
             }
         )
         payload = transport.request("GET", BINANCE_KLINES + "?" + query, timeout=15)
-        if not isinstance(payload, list):
+        if not isinstance(payload, list) or len(payload) > 1000:
             raise ValidationError("پاسخ تاریخچه بازار معتبر نیست.")
         if not payload:
             break
         for item in payload:
             if not isinstance(item, list) or len(item) < 7:
                 raise ValidationError("ساختار کندل بازار معتبر نیست.")
+            observed = _timestamp(item[0], milliseconds=True)
+            if not start <= observed <= end:
+                continue
+            opening, high, low, closing, volume = map(_decimal, item[1:6])
+            _validate_ohlc(opening, high, low, closing)
             rows.append(
                 HistoricalCandle(
                     provider="binance_public",
                     symbol=symbol.upper(),
                     interval=interval,
-                    open_time=datetime.fromtimestamp(int(item[0]) / 1000, tz=UTC),
-                    close_time=datetime.fromtimestamp(int(item[6]) / 1000, tz=UTC),
-                    open_price=_decimal(item[1]),
-                    high_price=_decimal(item[2]),
-                    low_price=_decimal(item[3]),
-                    close_price=_decimal(item[4]),
-                    volume=_decimal(item[5]),
+                    open_time=observed,
+                    close_time=observed + timedelta(milliseconds=INTERVAL_MS[interval]),
+                    open_price=opening,
+                    high_price=high,
+                    low_price=low,
+                    close_price=closing,
+                    volume=volume,
                 )
             )
         next_cursor = int(payload[-1][0]) + INTERVAL_MS[interval]
         if next_cursor <= cursor or next_cursor > end_ms or len(payload) < 1000:
             break
         cursor = next_cursor
+    rows = list({row.open_time: row for row in rows}.values())
     HistoricalCandle.objects.bulk_create(
         rows,
         update_conflicts=True,
@@ -249,7 +289,152 @@ def fetch_binance_history(symbol, start, end, *, interval="1h", transport=None, 
             "low_price",
             "close_price",
             "volume",
+            "fetched_at",
         ),
         unique_fields=("provider", "symbol", "interval", "open_time"),
     )
     return len(rows)
+
+
+def _timestamp(value, *, milliseconds):
+    try:
+        return datetime.fromtimestamp(int(value) / (1000 if milliseconds else 1), tz=UTC)
+    except (TypeError, ValueError, OSError, OverflowError) as exc:
+        raise HistoryError("invalid_timestamp") from exc
+
+
+def _validate_ohlc(opening, high, low, closing):
+    if low <= 0 or not (low <= opening <= high and low <= closing <= high):
+        raise HistoryError("invalid_ohlc")
+
+
+def _array_candles(payload, provider, symbol, interval, start, end, *, milliseconds, limit):
+    if not isinstance(payload, list) or len(payload) > limit:
+        raise HistoryError("invalid_payload")
+    result = {}
+    for item in payload:
+        if not isinstance(item, (list, tuple)) or len(item) < 6:
+            raise HistoryError("invalid_row")
+        observed = _timestamp(item[0], milliseconds=milliseconds)
+        if not start <= observed <= end:
+            continue
+        opening, high, low, closing, volume = map(_decimal, item[1:6])
+        _validate_ohlc(opening, high, low, closing)
+        result[observed] = HistoricalCandle(
+            provider=provider,
+            symbol=symbol.upper(),
+            interval=interval,
+            open_time=observed,
+            close_time=observed + timedelta(milliseconds=INTERVAL_MS[interval]),
+            open_price=opening,
+            high_price=high,
+            low_price=low,
+            close_price=closing,
+            volume=volume,
+        )
+    return result
+
+
+def _store_candles(rows):
+    HistoricalCandle.objects.bulk_create(
+        list(rows.values()),
+        update_conflicts=True,
+        update_fields=(
+            "close_time",
+            "open_price",
+            "high_price",
+            "low_price",
+            "close_price",
+            "volume",
+            "fetched_at",
+        ),
+        unique_fields=("provider", "symbol", "interval", "open_time"),
+    )
+    return len(rows)
+
+
+def _check_window(interval, start, end, limit):
+    if interval not in INTERVAL_MS or start >= end or not 1 <= limit <= 500:
+        raise HistoryError("invalid_window")
+
+
+def fetch_lbank_history(symbol, start, end, *, interval="1h", limit=300, transport=None):
+    _check_window(interval, start, end, limit)
+    transport = transport or PublicJsonTransport()
+    params = {
+        "symbol": symbol.lower().replace("/", "_"),
+        "size": limit,
+        "type": LBANK_INTERVALS[interval],
+        "time": int(start.timestamp()),
+    }
+    payload = transport.request("GET", LBANK_KLINES + "?" + urlencode(params), timeout=15)
+    if (
+        not isinstance(payload, dict)
+        or payload.get("result") not in (True, "true")
+        or str(payload.get("error_code", 0)) != "0"
+    ):
+        raise HistoryError("provider_rejected")
+    return _store_candles(
+        _array_candles(
+            payload.get("data"),
+            "lbank_public",
+            symbol,
+            interval,
+            start,
+            end,
+            milliseconds=False,
+            limit=limit,
+        )
+    )
+
+
+def fetch_weex_history(symbol, start, end, *, interval="1h", limit=300, transport=None):
+    _check_window(interval, start, end, limit)
+    transport = transport or PublicJsonTransport()
+    # WEEX requires startTime AND endTime, and allows at most 100 bars per request.
+    rows = {}
+    cursor = end
+    step = timedelta(milliseconds=INTERVAL_MS[interval])
+    for _ in range((limit + 99) // 100 + 1):
+        page_start = max(start, cursor - step * 99)
+        params = {
+            "symbol": symbol.replace("/", "").upper(),
+            "interval": interval,
+            "startTime": int(page_start.timestamp() * 1000),
+            "endTime": int(cursor.timestamp() * 1000),
+            "limit": 100,
+        }
+        payload = transport.request("GET", WEEX_KLINES + "?" + urlencode(params), timeout=15)
+        page = _array_candles(
+            payload,
+            "weex_public",
+            symbol,
+            interval,
+            page_start,
+            cursor,
+            milliseconds=True,
+            limit=100,
+        )
+        rows.update(page)
+        if len(rows) >= limit or page_start <= start:
+            break
+        cursor = page_start - timedelta(milliseconds=1)
+    return _store_candles(dict(sorted(rows.items())[-limit:]))
+
+
+def fetch_ourbit_history(symbol, start, end, *, interval="1h", limit=300, transport=None):
+    _check_window(interval, start, end, limit)
+    transport = transport or PublicJsonTransport()
+    params = {
+        "symbol": symbol.replace("/", "").upper(),
+        "interval": OURBIT_INTERVALS[interval],
+        "startTime": int(start.timestamp() * 1000),
+        "endTime": int(end.timestamp() * 1000),
+        "limit": limit,
+    }
+    payload = transport.request("GET", OURBIT_KLINES + "?" + urlencode(params), timeout=15)
+    return _store_candles(
+        _array_candles(
+            payload, "ourbit_public", symbol, interval, start, end, milliseconds=True, limit=limit
+        )
+    )

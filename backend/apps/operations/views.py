@@ -82,7 +82,12 @@ def health_context(user):
         service_snapshot = cache.get("operations:service-snapshot")
     except Exception:
         service_snapshot = None
+    from apps.accounts.models import AuditLog
+
     return {
+        "market_history_errors": AuditLog.objects.filter(
+            owner=user, event_type="marketdata.history_failed"
+        )[:20],
         "accounts": accounts,
         "workers": workers,
         "oldest_pending_seconds": int((timezone.now() - oldest.created_at).total_seconds())

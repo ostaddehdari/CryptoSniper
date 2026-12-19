@@ -1188,12 +1188,32 @@
     "S31": {
       "status": "partial",
       "completed_works": [],
-      "in_progress_works": ["S31-W01", "S31-W02", "S31-W03", "S31-W04", "S31-W05"],
+      "in_progress_works": [
+        "S31-W01",
+        "S31-W02",
+        "S31-W03",
+        "S31-W04",
+        "S31-W05"
+      ],
       "checks": [
-        {"name": "Ruff, JavaScript syntax, staged diff for new source", "status": "passed"},
-        {"name": "Automated source CI for installed SHA 8652e1f22f35", "status": "passed", "run_id": 49911556455},
-        {"name": "VPS installation with pinned source, Live off, services and public readiness", "status": "passed", "run_id": 49912041844},
-        {"name": "Stage31 behavioral, provider, browser and sandbox acceptance", "status": "deferred_by_owner"}
+        {
+          "name": "Ruff, JavaScript syntax, staged diff for new source",
+          "status": "passed"
+        },
+        {
+          "name": "Automated source CI for installed SHA 8652e1f22f35",
+          "status": "passed",
+          "run_id": 49911556455
+        },
+        {
+          "name": "VPS installation with pinned source, Live off, services and public readiness",
+          "status": "passed",
+          "run_id": 49912041844
+        },
+        {
+          "name": "Stage31 behavioral, provider, browser and sandbox acceptance",
+          "status": "deferred_by_owner"
+        }
       ],
       "blockers": [
         "W02 provider TP cancellation with verified ownership and cancel/fill race is not implemented; do not cancel unrelated provider orders.",
@@ -1202,7 +1222,18 @@
         "W04 charts are bounded to eight; W05 GSAP and visual/browser acceptance are outstanding.",
         "User deferred manual behavioral/provider/browser acceptance; server installation and operational health passed, but Nobitex sandbox and real orders remain unverified."
       ],
-      "implementation": "Source now includes explicit external coverage and chart, software stop/trailing with fail-closed external sell conflict and exit receipt readback, fresh managed balances/metadata, signed Spot Limit entry and manual/scheduled close, live open/partial order reconciliation, per-exchange BTC quotes, traceable valuation, bounded open-trade charts, and estimated Fixed Loss/fees. These changes are not operational acceptance."
+      "implementation": "Source now includes explicit external coverage and chart, software stop/trailing with fail-closed external sell conflict and exit receipt readback, fresh managed balances/metadata, signed Spot Limit entry and manual/scheduled close, live open/partial order reconciliation, per-exchange BTC quotes, traceable valuation, bounded open-trade charts, and estimated Fixed Loss/fees. These changes are not operational acceptance.",
+      "marketdata_repair": {
+        "work": "S31-W06",
+        "status": "partial",
+        "issues": [
+          22,
+          49
+        ],
+        "plan": "docs/reports/stage-31-w06-plan.md",
+        "tests": "379 passed; 178 subtests; renderer smoke 375px / 1280px; CI, full service smoke and deployment pending",
+        "provider_limits": "LBank / Ourbit HTTP 403 from development environment; contract fixtures passed. No live trading."
+      }
     }
   }
 }

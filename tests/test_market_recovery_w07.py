@@ -203,3 +203,28 @@ def test_nobitex_ambiguous_history_never_resolves(mode, monkeypatch):
     monkeypatch.setattr(adapter, "_request", lambda *a, **k: {"orders": rows})
     with pytest.raises(InvalidProviderResponse):
         adapter.fetch_historical_order_by_client_id("cs-test", "BTC/USDT", now)
+
+
+def test_nobitex_known_id_recovery_with_legacy_missing_client_id(monkeypatch):
+    adapter = NobitexAdapter(environment="live")
+    now = timezone.now()
+    row = nobitex_row(now)
+    row["clientOrderId"] = None
+
+    def request(method, path, params, signed):
+        if path.endswith("orders/list"):
+            return {"orders": [row]}
+        return {"trades": [], "hasNext": False}
+
+    monkeypatch.setattr(adapter, "_request", request)
+    receipt = adapter.recover_market_order(
+        client_order_id="cs-test", symbol="BTC/USDT", created_at=now, external_order_id="123"
+    )
+    assert receipt.order_id == "123" and not receipt.client_order_id
+    with pytest.raises(InvalidProviderResponse):
+        adapter.recover_market_order(client_order_id="cs-test", symbol="BTC/USDT", created_at=now)
+    row["clientOrderId"] = "different"
+    with pytest.raises(InvalidProviderResponse):
+        adapter.recover_market_order(
+            client_order_id="cs-test", symbol="BTC/USDT", created_at=now, external_order_id="123"
+        )

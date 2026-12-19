@@ -271,7 +271,7 @@ class NobitexAdapter(SpotAdapterBase):
             raise InvalidProviderResponse("nobitex_order_timestamp_naive")
         return Order(
             order_id=str(item.get("id", item.get("order", ""))),
-            client_order_id=str(item.get("clientOrderId", fallback.get("client_order_id", ""))),
+            client_order_id=str(item.get("clientOrderId") or fallback.get("client_order_id") or ""),
             symbol=symbol.upper(),
             side=str(item.get("type", fallback.get("side", "buy"))).lower(),
             order_type=execution,
@@ -345,15 +345,19 @@ class NobitexAdapter(SpotAdapterBase):
 
     def recover_market_order(self, *, client_order_id, symbol, created_at, external_order_id=""):
         """Find terminal or open Market receipt with independent identity checks."""
-        receipt = self.fetch_historical_order_by_client_id(client_order_id, symbol, created_at)
+        receipt = self.fetch_historical_order_by_client_id(
+            client_order_id, symbol, created_at, external_order_id=external_order_id
+        )
         if receipt.order_type != "market" or (
             external_order_id and receipt.order_id != external_order_id
         ):
             raise InvalidProviderResponse("nobitex_recovery_identity_mismatch")
         return self.enrich_market_trade_receipt(receipt)
 
-    def fetch_historical_order_by_client_id(self, client_order_id, symbol, created_at):
-        """Find an exact client ID even if the order has already closed.
+    def fetch_historical_order_by_client_id(
+        self, client_order_id, symbol, created_at, *, external_order_id=""
+    ):
+        """Find an exact client ID or a previously acknowledged external ID after close.
 
         Bounded, read-only search. A miss or ambiguous match is never rejection.
         Require explicit provider identity and a real timestamp, not defaults.
@@ -381,7 +385,12 @@ class NobitexAdapter(SpotAdapterBase):
             for row in rows:
                 if not isinstance(row, dict):
                     raise InvalidProviderResponse("nobitex_invalid_recovery_history")
-                if row.get("clientOrderId") != client_order_id:
+                if external_order_id:
+                    if str(row.get("id")) != external_order_id:
+                        continue
+                    if row.get("clientOrderId") and row["clientOrderId"] != client_order_id:
+                        raise InvalidProviderResponse("nobitex_recovery_client_id_mismatch")
+                elif row.get("clientOrderId") != client_order_id:
                     continue
                 if (
                     not all(

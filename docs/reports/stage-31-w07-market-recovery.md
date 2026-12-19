@@ -20,3 +20,7 @@ Fixture-only local tests: Market/recovery, previous provider contracts and W07; 
 ## Remaining work to enable Live
 
 Both providers still require independent verified key scope, actual receipt evidence and operator acceptance. Nobitex order-history recovery is implemented at software level but has not been demonstrated on a genuine terminal Market order. Bitunix still requires provider confirmation of recovery after acknowledgement loss and explicit bounded base-volume sell semantics (or a separately reviewed, explicitly authorized quote-target product contract); no automatic correlation by amount/time and no global bypass. Do not deploy this incomplete candidate against owner instructions.
+
+## New actual historical read evidence (no order writes)
+
+SRUN read-only runs 50543239870 and 50543331927 found genuine terminal buy and sell Market receipts for Nobitex; known-ID status and at least one linked trade subtotal verified. The bounded sample did not return terminal client IDs or explicit fee currency; Bitunix six-pair query did not locate a qualifying filled Market order. Accordingly, the recovery code also accepts a previously durably acknowledged exact provider ID where the client ID is missing, never a heuristic and never a missing-ID recovery; mismatched client ID remains a hard error. Still no proof of lost-ack terminal recovery or safe key scope. No orders sent, no deployment.

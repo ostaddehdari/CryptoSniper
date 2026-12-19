@@ -6,22 +6,44 @@ from apps.exchanges.adapters import SPOT_PROVIDER_CONTRACTS
 
 from .readiness import engine_readiness
 
-# Populated by a reviewed source change only after provider-specific sandbox
-# receipts, permission evidence and operator sign-off have been recorded.
+# Populated by a reviewed source change only after provider-specific independent
+# receipt, permission and recovery evidence and operator sign-off have been recorded.
 APPROVED_SPOT_EVIDENCE = {}
 REQUIRED_SPOT_EVIDENCE = frozenset(
     {"permission_scope", "sandbox_order", "cancel_receipt", "reconcile_receipt", "operator_review"}
 )
 
 
+# Equivalent production-only review route: historical verified mainnet evidence
+# may satisfy acceptance, not a checkbox, a software fixture, or a real write
+# by the deployment runner. Recovery and independent operator review still required.
+REQUIRED_MAINNET_SPOT_EVIDENCE = frozenset(
+    {
+        "permission_scope",
+        "mainnet_order_receipt",
+        "mainnet_cancel_receipt",
+        "mainnet_reconcile_receipt",
+        "unknown_submit_recovery",
+        "provider_contract",
+        "operator_review",
+    }
+)
+
+
+def _complete(evidence, required):
+    return (
+        isinstance(evidence, dict)
+        and required <= evidence.keys()
+        and all(isinstance(evidence[key], str) and evidence[key].strip() for key in required)
+    )
+
+
 def spot_provider_acceptance(code):
     contract = SPOT_PROVIDER_CONTRACTS[code]
     evidence = APPROVED_SPOT_EVIDENCE.get(code, {})
-    evidence_complete = (
-        isinstance(evidence, dict)
-        and REQUIRED_SPOT_EVIDENCE <= evidence.keys()
-        and all(isinstance(evidence[key], str) and evidence[key] for key in REQUIRED_SPOT_EVIDENCE)
-    )
+    sandbox_complete = _complete(evidence, REQUIRED_SPOT_EVIDENCE)
+    mainnet_complete = _complete(evidence, REQUIRED_MAINNET_SPOT_EVIDENCE)
+    evidence_complete = sandbox_complete or mainnet_complete
     accepted = (
         evidence_complete
         and contract.recoverable_after_unknown_submit
@@ -33,6 +55,12 @@ def spot_provider_acceptance(code):
         "recoverable_after_unknown_submit": contract.recoverable_after_unknown_submit,
         "sandbox_available": contract.sandbox_available,
         "evidence_complete": evidence_complete,
+        "mainnet_evidence_complete": mainnet_complete,
+        "mainnet_missing_evidence": sorted(
+            REQUIRED_MAINNET_SPOT_EVIDENCE - evidence.keys()
+            if isinstance(evidence, dict)
+            else REQUIRED_MAINNET_SPOT_EVIDENCE
+        ),
         "missing_evidence": sorted(REQUIRED_SPOT_EVIDENCE - evidence.keys())
         if isinstance(evidence, dict)
         else sorted(REQUIRED_SPOT_EVIDENCE),
@@ -50,9 +78,7 @@ REQUIRED_MARKET_EVIDENCE = frozenset(
 
 def market_provider_acceptance(code):
     evidence = APPROVED_MARKET_EVIDENCE.get(code, {})
-    complete = REQUIRED_MARKET_EVIDENCE <= evidence.keys() and all(
-        isinstance(evidence[key], str) and evidence[key] for key in REQUIRED_MARKET_EVIDENCE
-    )
+    complete = _complete(evidence, REQUIRED_MARKET_EVIDENCE)
     return {
         "implemented": code in LIVE_MARKET_IMPLEMENTED,
         "accepted": bool(
@@ -61,7 +87,11 @@ def market_provider_acceptance(code):
             and code in SPOT_PROVIDER_CONTRACTS
             and spot_provider_acceptance(code)["status"] == "accepted"
         ),
-        "missing_evidence": sorted(REQUIRED_MARKET_EVIDENCE - evidence.keys()),
+        "missing_evidence": sorted(
+            REQUIRED_MARKET_EVIDENCE - evidence.keys()
+            if isinstance(evidence, dict)
+            else REQUIRED_MARKET_EVIDENCE
+        ),
     }
 
 

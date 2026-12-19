@@ -47,3 +47,15 @@ No user credentials or financial amounts in this report.
 
 Local unit fixtures, Ruff, Django model checks, full GitHub CI required;
 production readiness is not a software test result.
+
+## Subsequent real read-only receipt check
+
+Deployment-center workflow 50540758550 successfully queried authenticated
+production order history for Nobitex and Bitunix through audited read-only
+endpoints. No qualifying Market buy or sell receipt with all required fields
+was verified within the bounded query; fee currency not proven. No new order
+was submitted. The approval contract now explicitly accepts equivalently strong
+mainnet historical receipt, cancellation, independent recovery, permission and
+operator review evidence instead of requiring a sandbox receipt. This removes
+the testnet-only workflow restriction, not the underlying safety requirements.
+Owner explicitly declined a production deployment while Live is not ready.

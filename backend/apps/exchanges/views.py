@@ -489,6 +489,7 @@ def api_exchange_account(request, pk):
         "market_test_mode": MARKET_TEST_MODES.get(provider, "simulator"),
         "sandbox_account": account.environment == "sandbox",
         "missing_evidence": acceptance["missing_evidence"] if acceptance else [],
+        "mainnet_missing_evidence": acceptance["mainnet_missing_evidence"] if acceptance else [],
     }
     response = JsonResponse(
         {"account": _account_payload(account), "spot_usdt": balance, "live": live}

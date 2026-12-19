@@ -279,3 +279,18 @@ def test_market_preflight_rejects_insufficient_depth():
                 price=D("65000"),
             ),
         )
+
+
+def test_mainnet_evidence_is_equivalent_not_a_bypass(monkeypatch):
+    from apps.operations.acceptance import REQUIRED_MAINNET_SPOT_EVIDENCE, spot_provider_acceptance
+
+    data = {name: "fixture-evidence" for name in REQUIRED_MAINNET_SPOT_EVIDENCE}
+    monkeypatch.setattr(
+        "apps.operations.acceptance.APPROVED_SPOT_EVIDENCE", {"weex": data, "bitunix": data}
+    )
+    with override_settings(LIVE_SPOT_APPROVED_PROVIDERS=frozenset({"weex", "bitunix"})):
+        assert spot_provider_acceptance("weex")["status"] == "accepted"
+        # Historical evidence cannot supply a missing provider recovery contract.
+        assert spot_provider_acceptance("bitunix")["status"] == "blocked"
+        del data["mainnet_reconcile_receipt"]
+        assert spot_provider_acceptance("weex")["status"] == "blocked"

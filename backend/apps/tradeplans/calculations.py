@@ -27,11 +27,13 @@ def _market_multiple(price, step):
 
 def _targets(data):
     values = [data["tp1"]]
-    for key in ("tp2", "tp3"):
+    for key in ("tp2", "tp3", "tp4"):
         if data.get(key) is not None:
             values.append(data[key])
-    if not (1 <= len(values) <= 3):
-        raise ValidationError("بین یک تا سه هدف سود لازم است.")
+    if any(data.get(f"tp{i}") is None and data.get(f"tp{i + 1}") is not None for i in (2, 3)):
+        raise ValidationError("هدف‌ها باید بدون فاصله تعریف شوند.")
+    if not (1 <= len(values) <= 4):
+        raise ValidationError("بین یک تا چهار هدف سود لازم است.")
     return values
 
 
@@ -116,27 +118,22 @@ def build_preview(data, now=None):
     if required_cash > capital:
         raise ValidationError("سرمایه اختصاص‌یافته برای کارمزد و حجم کافی نیست.")
     balances = BalanceSnapshot.objects.filter(
-        exchange_account=account, asset=market.quote_asset
+        exchange_account=account, asset=market.quote_asset, wallet_scope="spot"
     ).order_by("-captured_at")
     latest = balances.first()
     if not latest or latest.captured_at < now - timedelta(minutes=15):
         raise ValidationError("موجودی Quote تازه نیست؛ ابتدا همگام‌سازی حساب را انجام دهید.")
     if latest.free_balance < required_cash:
         raise ValidationError("موجودی آزاد Quote برای سرمایه انتخاب‌شده کافی نیست.")
-    percentage = (
-        [Decimal("100")]
-        if len(targets) == 1
-        else (
-            [Decimal("10"), Decimal("90")]
-            if len(targets) == 2
-            else [Decimal("10"), Decimal("10"), Decimal("80")]
-        )
-    )
+    # Preserve existing allocations; optional fourth target gets the final 70%.
+    percentage = [Decimal("10")] * (len(targets) - 1) + [
+        HUNDRED - Decimal("10") * (len(targets) - 1)
+    ]
     trailing_distance = Decimal(str(data.get("trailing_distance") or "1"))
     trigger = data.get("trailing_trigger") or "tp1"
     if not data.get("percentage_trailing"):
         trigger = "tp1"
-    trigger_position = {"tp1": 1, "tp2": 2, "tp3": 3}.get(trigger)
+    trigger_position = {"tp1": 1, "tp2": 2, "tp3": 3, "tp4": 4}.get(trigger)
     if trigger_position is None or trigger_position > len(targets):
         raise ValidationError("شروع Trailing باید یکی از TPهای تعریف‌شده باشد.")
     if data.get("percentage_trailing") and not (ZERO < trailing_distance < HUNDRED):

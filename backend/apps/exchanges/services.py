@@ -181,3 +181,38 @@ def latest_balances(account):
     for snapshot in queryset:
         latest.setdefault(snapshot.asset_id, snapshot)
     return sorted(latest.values(), key=lambda item: item.asset.symbol)
+
+
+def refresh_managed_balances(account_id):
+    """Refresh only Spot exit inventory, with no provider write or gate reopening."""
+    account = UserExchangeAccount.objects.select_related("exchange").get(pk=account_id)
+    if account.status != UserExchangeAccount.Status.CONNECTED or account.environment != "live":
+        return "inactive"
+    marker = (account.credential_key_version, account.credentials_encrypted)
+    adapter = get_adapter(
+        account.exchange.adapter_code,
+        credentials=_credentials_for(account),
+        environment=account.environment,
+    )
+    balances = adapter.fetch_balance()
+    with transaction.atomic():
+        locked = UserExchangeAccount.objects.select_for_update().get(pk=account_id)
+        if (
+            locked.status != UserExchangeAccount.Status.CONNECTED
+            or (locked.credential_key_version, locked.credentials_encrypted) != marker
+        ):
+            return "changed"
+        now = timezone.now()
+        for balance in balances:
+            asset, _ = Asset.objects.get_or_create(symbol=balance.asset.upper())
+            BalanceSnapshot.objects.create(
+                exchange_account=locked,
+                asset=asset,
+                free_balance=balance.free,
+                locked_balance=balance.locked,
+                total_balance=balance.total,
+                captured_at=now,
+            )
+        locked.last_sync_at = now
+        locked.save(update_fields=("last_sync_at", "updated_at"))
+    return "refreshed"

@@ -22,6 +22,7 @@ class TradePlan(models.Model):
         TP1 = "tp1", "TP1"
         TP2 = "tp2", "TP2"
         TP3 = "tp3", "TP3"
+        TP4 = "tp4", "TP4"
 
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="trade_plans"
@@ -40,6 +41,7 @@ class TradePlan(models.Model):
     tp1 = models.DecimalField(max_digits=32, decimal_places=16)
     tp2 = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
     tp3 = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
+    tp4 = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
     capital = models.DecimalField(
         max_digits=32, decimal_places=16, validators=[MinValueValidator(Decimal("0.00000001"))]
     )
@@ -71,3 +73,54 @@ class TradePlan(models.Model):
 
     def __str__(self):
         return f"Plan #{self.pk} for {self.owner_id} ({self.status})"
+
+
+class ScheduledSpotAction(models.Model):
+    """One owner-confirmed future action; missed windows never execute late."""
+
+    class State(models.TextChoices):
+        PENDING = "pending", "در انتظار"
+        QUEUED = "queued", "در صف سفارش"
+        SKIPPED = "skipped", "اجرا نشد"
+        CANCELLED = "cancelled", "لغوشده"
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    plan = models.ForeignKey(TradePlan, null=True, blank=True, on_delete=models.PROTECT)
+    close_source = models.ForeignKey(
+        "exchanges.LiveSpotOrder", null=True, blank=True, on_delete=models.PROTECT
+    )
+    due_at = models.DateTimeField()
+    min_sell_price = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
+    state = models.CharField(max_length=12, choices=State.choices, default=State.PENDING)
+    order = models.ForeignKey(
+        "exchanges.LiveSpotOrder",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="scheduled_actions",
+    )
+    error_code = models.CharField(max_length=50, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(plan__isnull=False, close_source__isnull=True)
+                    | Q(plan__isnull=True, close_source__isnull=False)
+                ),
+                name="scheduled_spot_exactly_one_target",
+            ),
+            models.UniqueConstraint(
+                fields=("plan",), condition=Q(state="pending"), name="scheduled_open_one_pending"
+            ),
+            models.UniqueConstraint(
+                fields=("close_source",),
+                condition=Q(state="pending"),
+                name="scheduled_close_one_pending",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Scheduled Spot #{self.pk} ({self.state})"

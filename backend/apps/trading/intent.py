@@ -81,7 +81,26 @@ def queue_paper_trade(owner, plan_id, *, request_key):
         raise ValidationError("جهت، مجوز یا اهرم Margin Paper معتبر نیست.")
     snap = plan.approved_snapshot
     if snap.get("entry_mode", "limit") == "market":
-        raise ValidationError("ورود Market فقط پیش‌نمایش است؛ اجرای Paper آن در این نسخه فعال نیست.")
+        if (
+            Trade.objects.filter(owner=owner, plan=plan)
+            .exclude(state__in=[Trade.State.FAILED, Trade.State.CANCELLED])
+            .exists()
+        ):
+            raise ValidationError("برای این طرح قبلاً معامله Paper Market ثبت شده است.")
+        # This is an internal simulated execution, never an exchange-market order.
+        # Confirm the simulator's own execution reference, not a public display cache.
+        from apps.exchanges.adapters import get_adapter
+
+        ticker = get_adapter("simulator", credentials={}, environment="paper").fetch_ticker(
+            market.symbol
+        )
+        if (
+            market.market_type != "spot"
+            or ticker.symbol != market.symbol
+            or ticker.price != _d(snap.get("entry_price"))
+            or abs((timezone.now() - ticker.observed_at).total_seconds()) > 5
+        ):
+            raise ValidationError("قیمت اجرای Paper Market تغییر کرده؛ طرح تازه بسازید.")
     if snap.get("execution_enabled") is not False or snap.get("market_id") != market.pk:
         raise ValidationError("Snapshot معتبر نیست.")
     quantity = _d(snap.get("quantity"))
@@ -107,7 +126,9 @@ def queue_paper_trade(owner, plan_id, *, request_key):
     if capital > policy.max_capital_per_trade:
         raise ValidationError("مبلغ معامله از سقف سرمایه Paper بیشتر است.")
     latest = (
-        BalanceSnapshot.objects.filter(exchange_account=account, asset=market.quote_asset)
+        BalanceSnapshot.objects.filter(
+            exchange_account=account, asset=market.quote_asset, wallet_scope="spot"
+        )
         .order_by("-captured_at")
         .first()
     )

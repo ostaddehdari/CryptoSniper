@@ -1,0 +1,21 @@
+{% extends 'shell.html' %}{% load tz %}{% block title %}بستن دستی خرید واقعی | CryptoSniper{% endblock %}{% block content %}
+<section class="s24-page">
+  <div class="s24-section-head"><div><h1>بستن دستی خرید واقعی</h1><p>{{ buy.account.exchange.name }} · {{ buy.account.label }} · {{ buy.market.symbol }} · سفارش #{{ buy.pk }}</p></div><a class="s24-button" href="{% url 'exchange-account-detail' buy.account_id %}">بازگشت به حساب</a></div>
+  {% for message in messages %}<div class="s24-panel s24-notice" role="status">{{ message }}</div>{% endfor %}
+  {% if error %}<div class="s24-panel s24-notice" role="alert">{{ error }}</div>{% else %}
+  <article class="s24-panel">
+    <div class="s24-panel-head"><strong>فروش Spot Limit</strong><span class="s24-status">تأیید جداگانه</span></div>
+    <div class="s24-detail-facts">
+      <div class="s24-fact"><span>خرید اجراشده</span><strong>{{ buy.filled_amount }} {{ buy.market.base_asset.symbol }}</strong></div>
+      <div class="s24-fact"><span>حجم فروش</span><strong>{{ intent.amount }} {{ buy.market.base_asset.symbol }}</strong></div>
+      <div class="s24-fact"><span>قیمت Limit فروش</span><strong>{{ intent.price }} {{ buy.market.quote_asset.symbol }}</strong></div>
+      <div class="s24-fact"><span>قیمت مشاهده‌شده</span><strong>{{ intent.quote_price }} · {{ intent.observed_at|date:'Y/m/d H:i:s' }}</strong></div>
+    </div>
+    <p class="s24-muted">این یک سفارش فروش Limit است؛ ثبت آن به معنای پرشدن یا بسته‌شدن فوری معامله نیست. حجم کل خرید اجراشده فروخته می‌شود و برای این خرید فقط یک درخواست بستن قابل ثبت است. اگر موجودی آزاد به دلیل کارمزد یا فروش دیگر کمتر باشد، درخواست رد می‌شود. قیمت و مجوز دوباره بررسی می‌شوند؛ پیش‌نمایش ۲ دقیقه معتبر است.</p>
+    <form method="post" action="{% url 'exchange-manual-close-submit' buy.pk %}">{% csrf_token %}<input type="hidden" name="preview_token" value="{{ token }}"><input type="hidden" name="return_to" value="{% url 'exchange-manual-close-preview' buy.pk %}"><button type="submit" class="s24-button primary">ثبت سفارش فروش واقعی با تأیید من</button></form>
+    <details><summary>زمان‌بندی بستن دستی</summary><p class="s24-muted">زمان را مطابق منطقهٔ زمانی حساب ({{ request.user.timezone }}) وارد کنید. حداقل قیمت فروش را تعیین کنید؛ هنگام اجرا اگر قیمت تازه پایین‌تر باشد، سفارش ارسال نمی‌شود. اجرای دیرتر از ۴۵ ثانیه از موعد هم رد می‌شود.</p><form method="post" action="{% url 'exchange-manual-close-schedule' buy.pk %}">{% csrf_token %}<input type="hidden" name="return_to" value="{% url 'exchange-manual-close-preview' buy.pk %}"><label>تاریخ و ساعت محلی<input class="input" type="datetime-local" name="due_at" required></label><label>حداقل قیمت فروش {{ buy.market.quote_asset.symbol }}<input class="input" type="number" step="any" min="0" name="min_sell_price" value="{{ intent.price }}" required></label><button class="s24-button" type="submit">تأیید و ثبت زمان‌بندی فروش</button></form></details>
+  </article>
+  {% endif %}
+  {% timezone request.user.timezone %}{% if scheduled_actions %}<div class="s24-panel s24-list-panel"><div class="s24-panel-head"><strong>زمان‌بندی‌های بستن این خرید</strong></div>{% for action in scheduled_actions %}<div class="s24-fact"><span>#{{ action.pk }} · {{ action.get_state_display }}</span><strong>{{ action.due_at|date:'Y/m/d H:i:s' }} · کف {{ action.min_sell_price }}</strong>{% if action.order_id %}<small>سفارش فروش #{{ action.order_id }}؛ وضعیت اجرا را در حساب بررسی کنید.</small>{% endif %}{% if action.state == 'pending' %}<form method="post" action="{% url 'manual-schedule-cancel' action.pk %}">{% csrf_token %}<input type="hidden" name="return_to" value="{% url 'exchange-manual-close-preview' buy.pk %}"><button class="s24-button ghost" type="submit">لغو زمان‌بندی</button></form>{% endif %}</div>{% endfor %}</div>{% endif %}{% endtimezone %}
+</section>
+{% endblock %}

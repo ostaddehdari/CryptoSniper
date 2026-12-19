@@ -1,6 +1,7 @@
 """Periodic public-feed refresh, bounded and round-robin across watched markets."""
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 from celery import shared_task
 from django.core.cache import cache
@@ -98,3 +99,28 @@ def refresh_portfolio():
         if not quote or quote["stale"]:
             count += refresh_quote(market)["status"] == "ok"
     return {"refreshed": count}
+
+
+@shared_task(name="marketdata.refresh_connected_btc", acks_late=True, time_limit=60)
+def refresh_connected_btc():
+    """Display-only BTC/USDT quote for each readable connected exchange."""
+    exchanges = set(
+        UserExchangeAccount.objects.filter(
+            status__in=("connected", "restricted"), permissions__can_read=True
+        ).values_list("exchange_id", flat=True)
+    )
+    markets = list(
+        ExchangeMarket.objects.filter(
+            exchange_id__in=exchanges, symbol="BTC/USDT", market_type="spot", active=True
+        ).select_related("exchange")[:10]
+    )
+
+    def update(market):
+        quote = get_quote(market)
+        if quote is None or quote["stale"]:
+            return refresh_quote(market)["status"] == "ok"
+        return False
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        refreshed = sum(pool.map(update, markets))
+    return {"available": len(markets), "refreshed": refreshed}

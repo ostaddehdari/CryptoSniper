@@ -287,7 +287,7 @@ class TradeTarget(models.Model):
         constraints = [
             models.UniqueConstraint(fields=("trade", "position"), name="paper_target_slot_unique"),
             models.CheckConstraint(
-                condition=Q(position__gte=1) & Q(position__lte=3),
+                condition=Q(position__gte=1) & Q(position__lte=4),
                 name="paper_target_slot_range",
             ),
             models.CheckConstraint(condition=Q(price__gt=0), name="paper_target_price_positive"),
@@ -344,7 +344,7 @@ class TradeProtection(models.Model):
                 name="paper_trailing_distance_valid",
             ),
             models.CheckConstraint(
-                condition=Q(trigger_target__gte=1) & Q(trigger_target__lte=3),
+                condition=Q(trigger_target__gte=1) & Q(trigger_target__lte=4),
                 name="paper_trailing_trigger_target_valid",
             ),
         ]

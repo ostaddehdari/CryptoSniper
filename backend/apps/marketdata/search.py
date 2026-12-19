@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from django.db.models import Q
 from django.utils import timezone
+from redis.exceptions import RedisError
 
 from apps.exchanges.models import ExchangeMarket, UserExchangeAccount
 
@@ -50,13 +51,20 @@ def search_markets(user, search="", limit=30, *, exchange_id=None):
             | Q(quote_asset__symbol__istartswith=term)
             | Q(exchange__name__icontains=term)
         )
+    from .feeds import get_quote
+
     now = timezone.now()
     results = []
     for market in queryset[: max(1, min(int(limit), 150))]:
         metadata_fresh = bool(market.synced_at and now - market.synced_at <= timedelta(days=2))
+        try:
+            quote = get_quote(market)
+        except RedisError:
+            quote = None
         results.append(
             {
                 "id": market.pk,
+                "quote": quote,
                 "symbol": market.symbol,
                 "exchange": market.exchange.code,
                 "exchange_name": market.exchange.name,

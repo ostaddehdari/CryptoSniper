@@ -22,7 +22,7 @@ from .feeds import get_quote
 from .search import eligible_markets, search_markets
 
 HEADER_TICKER_CACHE_KEY = "marketdata:v2:header-usdt"
-HEADER_TICKER_FRESH_SECONDS = 20
+HEADER_TICKER_FRESH_SECONDS = 2
 HEADER_TICKER_STALE_SECONDS = 300
 
 
@@ -50,6 +50,21 @@ def _kraken_usdt_usd(transport=None):
 
 
 def _header_ticker_value():
+    cached = cache.get(HEADER_TICKER_CACHE_KEY)
+    if cached:
+        return cached
+    # One shared upstream refresh. Concurrent browsers get an explicitly old snapshot.
+    lock = HEADER_TICKER_CACHE_KEY + ":refresh"
+    if not cache.add(lock, 1, timeout=30):
+        stale = cache.get(HEADER_TICKER_CACHE_KEY + ":stale") or {}
+        return {**stale, "stale": True, "unavailable": not bool(stale)}
+    try:
+        return _fetch_header_ticker()
+    finally:
+        cache.delete(lock)
+
+
+def _fetch_header_ticker():
     cached = cache.get(HEADER_TICKER_CACHE_KEY)
     if cached:
         return cached
@@ -110,9 +125,14 @@ def _header_ticker_value():
                 payload["unavailable"] = True
 
     if payload["usdt_usd"] is None and payload["usdt_toman"] is None:
+        cache.set(HEADER_TICKER_CACHE_KEY, payload, timeout=10)
         return payload
 
-    cache.set(HEADER_TICKER_CACHE_KEY, payload, timeout=HEADER_TICKER_FRESH_SECONDS)
+    cache.set(
+        HEADER_TICKER_CACHE_KEY,
+        payload,
+        timeout=10 if payload["stale"] or payload["unavailable"] else HEADER_TICKER_FRESH_SECONDS,
+    )
     cache.set(HEADER_TICKER_CACHE_KEY + ":stale", payload, timeout=HEADER_TICKER_STALE_SECONDS)
     return payload
 
@@ -199,9 +219,35 @@ def api_quotes(request):
     markets = _visible(request)
     if markets is None:
         return JsonResponse({"error": "invalid_market_ids"}, status=400)
-    return JsonResponse(
-        {"markets": _state(markets), "display_only": True, "as_of": timezone.now().isoformat()}
-    )
+    rows = _state(markets)
+    payload = {"markets": rows, "display_only": True, "as_of": timezone.now().isoformat()}
+    if request.GET.get("paper_pnl") == "1":
+        from apps.trading.models import Trade
+
+        marks = {row["market_id"]: row["quote"] for row in rows}
+        pnl = {}
+        for trade in Trade.objects.filter(
+            owner=request.user,
+            market_id__in=marks,
+            state__in=["open", "partially_filled"],
+            position__quantity__gt=0,
+        ).select_related("position")[:300]:
+            quote = marks[trade.market_id]
+            if not quote or quote.get("stale") or not quote.get("price"):
+                continue
+            try:
+                price = Decimal(str(quote["price"]))
+                if not price.is_finite() or price <= 0:
+                    continue
+                position = trade.position
+                signed = Decimal("-1") if trade.side == "sell" else Decimal("1")
+                pnl[str(trade.pk)] = str(
+                    (price - position.average_entry) * position.quantity * signed
+                )
+            except (InvalidOperation, ValueError, TypeError):
+                continue
+        payload["paper_gross_pnl"] = pnl
+    return JsonResponse(payload)
 
 
 @session_api_required

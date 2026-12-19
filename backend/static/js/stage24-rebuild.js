@@ -25,8 +25,6 @@
     poller: null,
   };
 
-  let tickerInFlight = false;
-  let tickerLastAt = 0;
 
   const colors = {
     entry: "#2563eb",
@@ -87,29 +85,12 @@
     let payload = {};
     try { payload = await response.json(); } catch (_) {}
     if (!response.ok) {
-      const msg = payload.error || payload.detail || ("HTTP " + response.status);
+      const fieldErrors = Object.entries(payload.errors || {}).flatMap(([field, errors]) =>
+        errors.map(error => `${field === "__all__" ? "فرم" : field}: ${error.message || error}`));
+      const msg = fieldErrors.length ? fieldErrors.join("؛ ") : payload.error || payload.detail || ("HTTP " + response.status);
       throw new Error(Array.isArray(msg) ? msg.join("؛ ") : String(msg));
     }
     return payload;
-  }
-
-  async function loadTicker(force = false) {
-    const now = Date.now();
-    const time = qs("[data-live-time]");
-    if (time) time.textContent = new Date().toLocaleTimeString("fa-IR", {hour:"2-digit",minute:"2-digit",second:"2-digit"});
-    if (!force && (tickerInFlight || now - tickerLastAt < 15000)) return;
-    tickerInFlight = true;
-    tickerLastAt = now;
-    try {
-      const payload = await api(appPath("/api/v1/markets/header-ticker/"));
-      const usd = qs("[data-usdt-usd]"), toman = qs("[data-usdt-toman]");
-      if (usd) usd.textContent = n(payload.usdt_usd);
-      if (toman) toman.textContent = n(payload.usdt_toman);
-    } catch (_) {
-      // The workspace remains usable when a public reference feed is unavailable.
-    } finally {
-      tickerInFlight = false;
-    }
   }
 
   async function loadAccounts() {
@@ -127,7 +108,10 @@
     }
   }
 
+  let overviewBusy = false;
   async function loadOverview() {
+    if (overviewBusy) return;
+    overviewBusy = true;
     try {
       const payload = await api(appPath("/api/v1/dashboard/"));
       const openNode = qs("[data-overview-open]");
@@ -138,18 +122,34 @@
       if (todayNode) todayNode.textContent = n(payload.today_trades, "0");
       if (signalsNode) signalsNode.textContent = n(payload.active_signals, "0");
       if (asofNode) asofNode.textContent = "آخرین بروزرسانی: " + faDate(payload.as_of);
-      const accounts = qs("[data-overview-accounts]");
-      if (accounts) {
-        const rows = payload.accounts || [];
-        accounts.innerHTML = rows.length ? rows.map((row) => `<div class="s24-overview-account">
-          <div><strong>حساب #${esc(row.id)}</strong><span>${esc(row.base_currency || "")}</span></div>
-          <div><small>ارزش شناخته‌شده</small><b>${n(row.known_valuation)}</b></div>
-          <div><small>قابل استفاده</small><b>${n(row.known_available_valuation)}</b></div>
-        </div>`).join("") : '<div class="s24-empty-inline">حساب متصل برای نمایش وجود ندارد.</div>';
-      }
+      qs("[data-overview-usdt]").textContent = payload.usdt_unknown && Number(payload.usdt_total_known) === 0
+        ? "—" : n(payload.usdt_total_known) + " USDT";
+      qs("[data-overview-usdt-status]").textContent = payload.usdt_unknown
+        ? `${payload.usdt_unknown} حساب با موجودی نامعلوم یا قدیمی` : "موجودی آزاد Spot";
     } catch (error) {
-      const accounts = qs("[data-overview-accounts]");
-      if (accounts) accounts.innerHTML = `<div class="s24-empty-inline">${esc(error.message)}</div>`;
+      qs("[data-overview-usdt-status]").textContent = error.message;
+    } finally { overviewBusy = false; }
+  }
+
+  let balanceGeneration = 0;
+  let selectedCapabilities=null;
+  async function loadBalance() {
+    const account = qs("[data-account-select]").value;
+    const output = qs("[data-spot-usdt]");
+    const generation = ++balanceGeneration;
+    selectedCapabilities=null;
+    output.textContent = account ? "در حال دریافت موجودی Spot…" : "ابتدا حساب را انتخاب کنید.";
+    if (!account) return;
+    try {
+      const payload = await api(appPath(`/api/v1/exchange-accounts/${account}/`));
+      if (generation !== balanceGeneration) return;
+      selectedCapabilities=payload;
+      updateEntryNote();
+      const b = payload.spot_usdt;
+      output.textContent = !b ? "موجودی تتر نامعلوم؛ حساب را همگام‌سازی کنید."
+        : `آزاد: ${n(b.free)} USDT · مسدود: ${n(b.locked)} · کل: ${n(b.total)} · ${b.stale ? "قدیمی؛ " : ""}${faDate(b.captured_at)}`;
+    } catch (error) {
+      if (generation === balanceGeneration) output.textContent = error.message;
     }
   }
 
@@ -167,7 +167,7 @@
     if (state.route === "overview") loadOverview();
     if (state.route === "inbox") loadSignals();
     if (state.route === "trades") loadTrades();
-    if (state.route === "newtrade") { loadAccounts(); if (state.market) loadNewTradeChart(); }
+    if (state.route === "newtrade") { loadAccounts(); if (qs("[data-account-select]")?.value)loadBalance(); if (state.market) loadNewTradeChart(); }
     restartPolling();
   }
 
@@ -183,104 +183,49 @@
     return { ctx, width, height };
   }
 
-  function drawChart(canvas, payload, emptyNode) {
-    if (!canvas) return;
-    const candles = payload?.candles || [];
-    if (!candles.length) {
-      if (emptyNode) { emptyNode.hidden = false; emptyNode.textContent = "داده کندل برای این بازار در دسترس نیست."; }
-      const { ctx, width, height } = resizeCanvas(canvas);
-      ctx.clearRect(0, 0, width, height);
-      return;
-    }
-    if (emptyNode) emptyNode.hidden = true;
-    const { ctx, width, height } = resizeCanvas(canvas);
-    ctx.clearRect(0, 0, width, height);
-
-    const left = 16, right = 74, top = 18, bottom = 32;
-    const cw = width - left - right, ch = height - top - bottom;
-    const levels = payload.overlay?.levels || [];
-    let min = Math.min(...candles.map((c) => c.low), ...levels.map((l) => Number(l.price)).filter(Number.isFinite));
-    let max = Math.max(...candles.map((c) => c.high), ...levels.map((l) => Number(l.price)).filter(Number.isFinite));
-    if (!(max > min)) { max += 1; min -= 1; }
-    const pad = (max - min) * 0.08;
-    min -= pad; max += pad;
-    const y = (price) => top + (max - price) / (max - min) * ch;
-    const x = (index) => left + (index + .5) / candles.length * cw;
-
-    ctx.strokeStyle = "#edf1f6"; ctx.lineWidth = 1;
-    ctx.font = "10px Arial"; ctx.fillStyle = "#8895a8";
-    for (let i = 0; i <= 5; i++) {
-      const yy = top + ch * i / 5;
-      ctx.beginPath(); ctx.moveTo(left, yy); ctx.lineTo(left + cw, yy); ctx.stroke();
-      const price = max - (max - min) * i / 5;
-      ctx.fillText(n(price), left + cw + 7, yy + 3);
-    }
-
-    const step = Math.max(2, cw / candles.length);
-    const bodyW = Math.max(2, Math.min(8, step * .62));
-    candles.forEach((c, i) => {
-      const xx = x(i);
-      const up = c.close >= c.open;
-      const color = up ? "#14a36f" : "#e05260";
-      ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(xx, y(c.high)); ctx.lineTo(xx, y(c.low)); ctx.stroke();
-      const yo = y(c.open), yc = y(c.close);
-      ctx.fillRect(xx - bodyW / 2, Math.min(yo, yc), bodyW, Math.max(1.5, Math.abs(yo - yc)));
-    });
-
-    levels.forEach((level) => {
-      const price = Number(level.price);
-      if (!Number.isFinite(price)) return;
-      const yy = y(price);
-      const color = colors[level.kind] || (String(level.kind).startsWith("tp") ? colors.tp : colors.default);
-      ctx.save();
-      ctx.strokeStyle = color; ctx.globalAlpha = .8; ctx.setLineDash([6, 5]);
-      ctx.beginPath(); ctx.moveTo(left, yy); ctx.lineTo(left + cw, yy); ctx.stroke();
-      ctx.setLineDash([]); ctx.globalAlpha = 1; ctx.fillStyle = color;
-      ctx.font = "700 10px Arial"; ctx.fillText(level.label || level.kind, left + cw + 7, yy - 5);
-      ctx.restore();
-    });
-
-    const markers = payload.overlay?.markers || [];
-    const times = candles.map((c) => Number(c.time));
-    const intervalSeconds = {"1m":60,"5m":300,"15m":900,"1h":3600,"4h":14400,"1d":86400}[payload.interval] || 300;
-    markers.forEach((marker) => {
-      const mt = Number(marker.time);
-      if (!Number.isFinite(mt) || mt < times[0] || mt >= times[times.length - 1] + intervalSeconds) return;
-      let idx = 0, dist = Infinity;
-      times.forEach((time, i) => {
-        const d = Math.abs(time - mt);
-        if (d < dist) { dist = d; idx = i; }
-      });
-      const xx = x(idx);
-      const kind = String(marker.kind || "default");
-      const level = levels.find((l) => l.kind === kind);
-      const yy = level ? y(Number(level.price)) : y(candles[idx].close);
-      const color = colors[kind] || (kind.startsWith("tp") ? colors.tp : colors.default);
-      ctx.save();
-      ctx.strokeStyle = color; ctx.globalAlpha = .55; ctx.setLineDash([3, 5]);
-      ctx.beginPath(); ctx.moveTo(xx, top); ctx.lineTo(xx, top + ch); ctx.stroke();
-      ctx.setLineDash([]); ctx.globalAlpha = 1;
-      ctx.beginPath(); ctx.arc(xx, yy, 5.5, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill();
-      ctx.lineWidth = 3; ctx.strokeStyle = color; ctx.stroke();
-      ctx.fillStyle = color; ctx.font = "700 9px Arial"; ctx.fillText(marker.label || kind, Math.min(xx + 7, left + cw - 35), Math.max(top + 10, yy - 8));
-      ctx.restore();
-    });
-
-    ctx.fillStyle = "#9aa6b7"; ctx.font = "9px Arial";
-    const labelCount = Math.min(5, candles.length);
-    for (let i = 0; i < labelCount; i++) {
-      const idx = Math.floor(i * (candles.length - 1) / Math.max(1, labelCount - 1));
-      const date = new Date(candles[idx].time * 1000);
-      ctx.fillText(date.toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit" }), x(idx) - 18, height - 10);
-    }
+  const chartRequests = new WeakMap();
+  const chartInFlight = new WeakMap();
+  const chartPayloads = new WeakMap();
+  const chartStatuses = new WeakMap();
+  function manualLevels() {
+    const form=qs("[data-newtrade-form]");
+    return [["entry_price","Entry","entry"],["tp1","TP1","tp1"],["tp2","TP2","tp2"],
+      ["tp3","TP3","tp3"],["tp4","TP4","tp4"],["stop_loss","SL","sl"]]
+      .map(([name,label,kind])=>({label,kind,price:form?.elements.namedItem(name)?.value}))
+      .filter(row=>Number.isFinite(Number(row.price))&&Number(row.price)>0);
   }
-
-  async function chartFor(params, canvas, empty) {
-    const query = new URLSearchParams(params);
-    const payload = await api(appPath("/api/v1/markets/chart/?") + query.toString());
-    drawChart(canvas, payload, empty);
+  function drawChart(canvas,payload,emptyNode) {
+    if(!canvas)return;
+    let status=chartStatuses.get(canvas);
+    if(!status){status=document.createElement("p");status.className="s24-muted";status.setAttribute("role","status");
+      canvas.closest(".s24-chart-wrap").after(status);chartStatuses.set(canvas,status);}
+    if(emptyNode)emptyNode.hidden=Boolean(payload.candles?.length);
+    chartPayloads.set(canvas,payload);
+    window.CryptoSniperChart.render(canvas,status,payload,canvas.hasAttribute("data-newtrade-chart")?manualLevels():null);
+  }
+  async function chartFor(params,canvas,empty) {
+    const key=JSON.stringify(params);
+    if(chartInFlight.get(canvas)?.key===key)return null;
+    const ticket=(chartRequests.get(canvas)||0)+1;chartRequests.set(canvas,ticket);
+    chartInFlight.set(canvas,{key,ticket});
+    const previous=chartPayloads.get(canvas);
+    const same=previous?.requestKey===key;
+    const last=same&&previous.candles?.at(-1)?.time;
+    const query=last&&!params.signal?{...params,after:last}:params;
+    try {
+    const path=appPath("/api/v1/markets/chart/?");
+    const payload=await api(path+new URLSearchParams(query).toString());
+    if(chartRequests.get(canvas)!==ticket)return null;
+    if(canvas.hasAttribute("data-newtrade-chart") &&
+       (!state.market||Number(state.market.id)!==Number(params.market)||state.interval!==params.interval))return null;
+    if(canvas.hasAttribute("data-signal-chart") && Number(state.selectedSignal?.id)!==Number(params.signal))return null;
+    if(canvas.hasAttribute("data-trade-chart") && (Number(state.selectedTrade?.market_id)!==Number(params.market)||((params.trade||params.external)&&Number(state.selectedTrade?.id)!==Number(params.trade||params.external))))return null;
+    payload.requestKey=key;
+    if(last&&!params.signal)payload.candles=window.CryptoSniperChart.mergeRows(previous.candles,payload.candles||[]).slice(-300);
+    drawChart(canvas,payload,empty);
+    window.CryptoSniperChart.setHistoryLoader(canvas,before=>api(path+new URLSearchParams({...params,before}).toString()));
     return payload;
+    } finally { if(chartInFlight.get(canvas)?.ticket===ticket)chartInFlight.delete(canvas); }
   }
 
   function miniSignal(item) {
@@ -410,7 +355,7 @@
       qs("[data-signal-detail]").innerHTML = signalScheme(detail);
       if (item.market_id) {
         await chartFor(
-          { market: item.market_id, signal: item.id, interval: "5m", bars: 180 },
+          { market: item.market_id, signal: item.id, interval: "5m", bars: 300 },
           qs("[data-signal-chart]"), qs("[data-signal-chart-empty]")
         );
       } else {
@@ -425,14 +370,14 @@
     return `<tr data-trade-key="${esc(row.key)}">
       <td><strong dir="ltr">${esc(row.symbol || "—")}</strong><br><small>${esc(row.exchange || "")}${row.account_label ? " · " + esc(row.account_label) : ""}</small></td>
       <td><span class="origin ${originClass}">${esc(row.origin_label)}</span></td>
-      <td>${esc(row.side || "—")}</td><td>${n(row.entry)}</td><td>${esc(row.state_label || row.state || "—")}</td>
+      <td>${esc(row.side || "—")}</td><td>${n(row.entry)}</td><td data-trade-mark>${n(row.mark)}<small data-trade-pnl></small></td><td>${esc(row.state_label || row.state || "—")}</td>
       <td>${faDate(row.updated_at)}</td>
       <td><button type="button" class="s24-button ghost" data-trade-archive="${esc(row.key)}">${row.archived_at ? "بازگردانی" : "حذف از دید"}</button></td>
     </tr>`;
   }
 
   function renderTrades() {
-    qs("[data-trade-list]").innerHTML = state.trades.map(tradeRow).join("") || '<tr><td colspan="7">معامله‌ای در این فیلتر نیست.</td></tr>';
+    qs("[data-trade-list]").innerHTML = state.trades.map(tradeRow).join("") || '<tr><td colspan="8">معامله‌ای در این فیلتر نیست.</td></tr>';
     qs("[data-trade-count]").textContent = state.trades.length + " رکورد";
     qsa("[data-trade-key]", qs("[data-trade-list]")).forEach((row) => {
       row.addEventListener("click", (event) => {
@@ -458,14 +403,38 @@
     });
   }
 
+  let marksBusy=false;
+  async function refreshTradeMarks() {
+    if(marksBusy||state.route!=="trades")return;
+    const ids=[...new Set(state.trades.filter(r=>r.open&&r.market_id).map(r=>r.market_id))].slice(0,20);
+    if(!ids.length)return;
+    marksBusy=true;
+    try{
+      const query=new URLSearchParams({paper_pnl:"1"});ids.forEach(id=>query.append("market",id));
+      const response=await api(appPath("/api/v1/markets/quotes/?")+query.toString());
+      const marks=new Map(response.markets.map(item=>[item.market_id,item.quote]));
+      for(const row of state.trades){
+        const quote=marks.get(row.market_id), node=qsa("[data-trade-key]").find(el=>el.dataset.tradeKey===row.key);
+        if(!node||!row.open)continue;
+        const cell=qs("[data-trade-mark]",node);
+        if(!cell)continue;
+        cell.textContent=quote?.price ? n(quote.price)+(quote.stale?" (قدیمی)":"") : "—";
+        const pnl=row.kind==="paper"&&response.paper_gross_pnl?.[String(row.id)];
+        if(pnl!==undefined&&pnl!==false){const small=document.createElement("small");small.textContent=" · PnL ناخالص تقریبی "+n(pnl);cell.append(small);}
+      }
+    }catch(_){/* quote unavailable; no order-state inference */}
+    finally{marksBusy=false;}
+  }
+
   async function loadTrades() {
     try {
       const payload = await api(appPath(`/api/v1/trades/?view=${state.tradeView}`));
       state.trades = payload.trades || [];
       renderTrades();
+      refreshTradeMarks();
       if (!state.selectedTrade && state.trades.length) selectTrade(state.trades[0]);
     } catch (error) {
-      qs("[data-trade-list]").innerHTML = `<tr><td colspan="7">${esc(error.message)}</td></tr>`;
+      qs("[data-trade-list]").innerHTML = `<tr><td colspan="8">${esc(error.message)}</td></tr>`;
     }
   }
 
@@ -490,7 +459,7 @@
       empty.hidden = false; empty.textContent = "برای این رکورد خارجی هنوز بازار متناظر همگام نشده است.";
       drawChart(canvas, { candles: [] }, empty); return;
     }
-    const params = { market: row.market_id, interval: "5m", bars: 180 };
+    const params = { market: row.market_id, interval: "5m", bars: 300 };
     if (row.kind === "paper") params.trade = row.id;
     if (row.kind === "external") params.external = row.id;
     try { await chartFor(params, canvas, empty); } catch (error) { empty.hidden = false; empty.textContent = error.message; }
@@ -515,6 +484,11 @@
   let marketTimer = null;
 
   function chooseMarket(button) {
+    const canvas=qs("[data-newtrade-chart]");chartPayloads.delete(canvas);
+    window.CryptoSniperChart.reset(canvas,chartStatuses.get(canvas));
+    qs("[data-newtrade-form] [name=entry_price]").value="";
+    qs("[data-newtrade-empty]").hidden=false;qs("[data-newtrade-empty]").textContent="در حال دریافت نمودار بازار…";
+    chartRequests.set(canvas,(chartRequests.get(canvas)||0)+1);chartInFlight.delete(canvas);
     state.market = {
       id: Number(button.dataset.marketId),
       symbol: button.dataset.marketSymbol,
@@ -526,10 +500,18 @@
     qs("[data-newtrade-symbol]").textContent = state.market.symbol;
     qs("[data-newtrade-exchange]").textContent = state.market.exchange;
     if (box) box.hidden = true;
+    searchGeneration++; searchBusy=false;
     loadNewTradeChart();
   }
 
-  async function searchMarkets(term = "") {
+  let searchGeneration=0;
+  let searchBusy=false;
+  let searchedTerm="";
+  async function searchMarkets(term = "", polling=false) {
+    if (polling && searchBusy) return;
+    const generation=++searchGeneration;
+    searchedTerm=term;
+    searchBusy=true;
     const box = qs("[data-market-results]");
     const account = qs("[data-account-select]");
     if (!box || !account || !account.value) {
@@ -537,45 +519,48 @@
         box.hidden = false;
         box.innerHTML = "<div class='s24-empty-inline'>ابتدا حساب صرافی را انتخاب کنید.</div>";
       }
-      return;
+      searchBusy=false; return;
     }
+    const accountId=account.value;
     try {
-      const query = new URLSearchParams({account: account.value, q: term.trim()});
+      const query = new URLSearchParams({account: accountId, q: term.trim()});
       const payload = await api(appPath("/api/v1/markets/search/?") + query.toString());
+      if(generation!==searchGeneration || account.value!==accountId || (polling&&box.hidden))return;
       const rows = payload.results || [];
       box.innerHTML = rows.map((m) =>
         `<button type="button" data-market-id="${m.id}" data-market-symbol="${esc(m.symbol)}" data-market-exchange="${esc(m.exchange)}">
            <strong dir="ltr">${esc(m.symbol)}</strong>
-           <span>${esc(m.exchange_name)} · ${esc(m.market_type)}${m.metadata_fresh ? " · synced" : ""}</span>
+           <span>${esc(m.exchange_name)} · ${esc(m.market_type)}${m.metadata_fresh ? " · synced" : ""} · ${m.quote?.price ? n(m.quote.price) + (m.quote.stale ? " (قدیمی)" : "") : "قیمت نامعلوم"}</span>
          </button>`
       ).join("") || "<div class='s24-empty-inline'>برای این حساب بازار خوانا پیدا نشد؛ Sync صرافی یا مجوز Read را بررسی کنید.</div>";
       box.hidden = false;
       qsa("[data-market-id]", box).forEach((button) => button.addEventListener("click", () => chooseMarket(button)));
     } catch (error) {
-      box.hidden = false;
-      box.innerHTML = `<div class="s24-empty-inline">${esc(error.message)}</div>`;
-    }
+      if(generation===searchGeneration&&!polling){box.hidden = false;box.innerHTML = `<div class="s24-empty-inline">${esc(error.message)}</div>`;}
+    } finally { if(generation===searchGeneration)searchBusy=false; }
   }
 
   async function loadNewTradeChart() {
     if (!state.market) return;
     try {
       const payload = await chartFor(
-        { market: state.market.id, interval: state.interval, bars: 220 },
+        { market: state.market.id, interval: state.interval, bars: 300 },
         qs("[data-newtrade-chart]"), qs("[data-newtrade-empty]")
       );
+      if (!payload) return;
       const provider = qs("[data-market-provider]");
       if (provider) provider.textContent = (payload.provider_label || payload.provider || "داده عمومی بازار") + (payload.quote?.observed_at ? " · " + faDate(payload.quote.observed_at) : "");
       const label = qs("[data-market-live-label]");
       const last = payload.candles?.at(-1);
       if (label) label.textContent = payload.quote?.price && !payload.quote.stale
-        ? `قیمت فعلی ${n(payload.quote.price)}`
+        ? `قیمت فعلی ${n(payload.quote.price)} ${payload.market?.price_unit||""}`
         : last ? `آخرین کندل ${n(last.close)} · قیمت لحظه‌ای تأیید نشده` : "قیمت تازه در دسترس نیست";
       const entry = qs('[data-newtrade-form] [name="entry_price"]');
       if (entry && qs('[data-newtrade-form] [name="entry_mode"]')?.value === "market") {
         entry.value = payload.quote?.price && !payload.quote.stale ? payload.quote.price : "";
-      } else if (last && entry && !entry.value) entry.value = last.close;
+      } else if (entry && !entry.value && payload.quote?.price && !payload.quote.stale) entry.value = payload.quote.price;
       updateNewTradeDistances();
+      drawChart(qs("[data-newtrade-chart]"),payload,qs("[data-newtrade-empty]"));
     } catch (error) {
       qs("[data-newtrade-empty]").hidden = false;
       qs("[data-newtrade-empty]").textContent = error.message;
@@ -586,7 +571,7 @@
     const form = qs("[data-newtrade-form]");
     const base = Number(form.elements.namedItem("entry_price")?.value);
     const sign = form.elements.namedItem("side")?.value === "short" ? -1 : 1;
-    for (const name of ["tp1", "tp2", "tp3"]) {
+    for (const name of ["tp1", "tp2", "tp3", "tp4"]) {
       const output = qs(`[data-distance="${name}"]`, form);
       const price = Number(form.elements.namedItem(name)?.value);
       if (!output) continue;
@@ -597,20 +582,34 @@
     }
   }
 
+  function updateEntryNote() {
+    const form=qs("[data-newtrade-form]");
+    const isMarket=form.elements.namedItem("entry_mode")?.value==="market";
+    const paper=selectedCapabilities?.account?.environment==="paper" && selectedCapabilities?.account?.exchange==="simulator";
+    const live=selectedCapabilities?.live;
+    const note=qs("[data-entry-mode-note]");
+    if(isMarket)note.textContent=paper
+      ? "Market: اجرای شبیه‌ساز Paper پس از تأیید طرح و کنترل قیمت؛ بدون ارسال سفارش واقعی."
+      : "Market واقعی هنوز برای این صرافی پذیرفته نشده است؛ قیمت فقط برآورد است.";
+    else note.textContent=live?.global_enabled&&live?.provider_accepted&&live?.permissions_verified
+      ? "Limit: بعد از ساخت و تأیید طرح، مسیر بررسی سفارش واقعی در دسترس است."
+      : "Limit: پیش‌نویس بدون سفارش واقعی؛ Live نیازمند پذیرش صرافی و مجوز حساب است.";
+  }
+
   function updateNewTradeMode() {
     const form = qs("[data-newtrade-form]");
     const isMarket = form.elements.namedItem("entry_mode")?.value === "market";
     const entry = form.elements.namedItem("entry_price");
     entry.readOnly = isMarket;
-    qs("[data-entry-mode-note]").textContent = isMarket
-      ? "Market: قیمت تازه تنها برای برآورد است؛ Paper Market و سفارش واقعی فعال نیست."
-      : "Limit: ابتدا پیش‌نویس ساخته می‌شود؛ هیچ سفارش واقعی ارسال نمی‌شود.";
+    updateEntryNote();
     if (isMarket) { entry.value = ""; loadNewTradeChart(); }
     updateNewTradeDistances();
   }
 
+  let submitBusy=false, previousSubmission=null;
   async function submitTrade(event) {
     event.preventDefault();
+    if(submitBusy)return;
     const form = event.currentTarget;
     const status = qs("[data-newtrade-status]");
     if (!state.market) { status.textContent = "بازار را انتخاب کنید."; return; }
@@ -619,14 +618,19 @@
       account: fd.get("account"), market: String(state.market.id), source: "manual",
       entry_mode: fd.get("entry_mode") || "limit",
       side: fd.get("side"), entry_price: fd.get("entry_price"),
-      tp1: fd.get("tp1"), tp2: fd.get("tp2") || "", tp3: fd.get("tp3") || "",
+      tp1: fd.get("tp1"), tp2: fd.get("tp2") || "", tp3: fd.get("tp3") || "", tp4: fd.get("tp4") || "",
       stop_loss: fd.get("stop_loss"), capital: fd.get("capital"), leverage: "1",
       trailing_sl: fd.get("trailing_sl") === "on",
       percentage_trailing: fd.get("percentage_trailing") === "on",
       trailing_trigger: fd.get("trailing_trigger") || "tp1",
       trailing_distance: fd.get("trailing_distance") || "1",
-      client_token: crypto.randomUUID(),
+
     };
+    const digest=JSON.stringify(body);
+    if(previousSubmission?.digest!==digest)previousSubmission={digest,token:crypto.randomUUID()};
+    body.client_token=previousSubmission.token;
+    submitBusy=true;
+    const button=form.querySelector('[type="submit"]');button.disabled=true;
     status.textContent = "در حال ساخت برنامه معامله…";
     try {
       const payload = await api(appPath("/api/v1/manual/plans/"), {method:"POST", body:JSON.stringify(body)});
@@ -635,21 +639,23 @@
     } catch (error) {
       status.textContent = error.message;
       toast(error.message, true);
-    }
+    } finally { submitBusy=false; button.disabled=false; }
   }
 
   function restartPolling() {
     if (state.poller) clearInterval(state.poller);
     state.poller = setInterval(() => {
-      loadTicker();
       if (document.hidden) return;
       if (state.route === "overview") loadOverview();
       if (state.route === "inbox" && state.selectedSignal?.market_id) {
-        chartFor({ market: state.selectedSignal.market_id, signal: state.selectedSignal.id, interval: "5m", bars: 180 }, qs("[data-signal-chart]"), qs("[data-signal-chart-empty]")).catch(()=>{});
+        chartFor({ market: state.selectedSignal.market_id, signal: state.selectedSignal.id, interval: "5m", bars: 300 }, qs("[data-signal-chart]"), qs("[data-signal-chart-empty]")).catch(()=>{});
       }
-      if (state.route === "trades" && state.selectedTrade?.market_id) selectTrade(state.selectedTrade);
-      if (state.route === "newtrade" && state.market) loadNewTradeChart();
-    }, 5000);
+      if (state.route === "trades") {refreshTradeMarks();if(state.selectedTrade?.market_id)selectTrade(state.selectedTrade);}
+      if (state.route === "newtrade") {
+        if(state.market)loadNewTradeChart();
+        if(!qs("[data-market-results]").hidden)searchMarkets(searchedTerm,true);
+      }
+    }, 2000);
   }
 
   qs("[data-signal-view]").addEventListener("click", (e) => {
@@ -691,6 +697,12 @@
   });
   qs("[data-account-select]")?.addEventListener("change", () => {
     state.market = null;
+    loadBalance();
+    updateEntryNote();
+    const chart=qs("[data-newtrade-chart]");chartRequests.set(chart,(chartRequests.get(chart)||0)+1);chartInFlight.delete(chart);
+    chartPayloads.delete(chart);window.CryptoSniperChart.reset(chart,chartStatuses.get(chart));
+    qs("[data-newtrade-empty]").hidden=false;qs("[data-newtrade-empty]").textContent="ابتدا بازار انتخاب شود.";
+    qs("[data-newtrade-form] [name=entry_price]").value="";
     qs("[data-market-hidden]").value = "";
     qs("[data-market-search]").value = "";
     qs("[data-newtrade-symbol]").textContent = "بازار را انتخاب کنید";
@@ -699,10 +711,15 @@
   });
   qs("[data-market-search]")?.addEventListener("focus", (e) => searchMarkets(e.target.value));
   qs("[data-market-search]")?.addEventListener("input", (e) => {
+    searchGeneration++; searchedTerm=e.target.value; searchBusy=false;
     clearTimeout(marketTimer); marketTimer = setTimeout(() => searchMarkets(e.target.value), 180);
   });
   qs("[data-newtrade-form]")?.addEventListener("submit", submitTrade);
-  qs("[data-newtrade-form]")?.addEventListener("input", updateNewTradeDistances);
+  qs("[data-newtrade-form]")?.addEventListener("input", () => {
+    updateNewTradeDistances();const canvas=qs("[data-newtrade-chart]"),payload=chartPayloads.get(canvas);
+    if(payload&&Number(payload.market?.id)===Number(state.market?.id)&&payload.interval===state.interval)
+      drawChart(canvas,payload,qs("[data-newtrade-empty]"));
+  });
   qs('[data-newtrade-form] [name="entry_mode"]')?.addEventListener("change", updateNewTradeMode);
   window.addEventListener("hashchange", route);
   window.addEventListener("resize", () => {
@@ -712,7 +729,6 @@
   });
   document.addEventListener("visibilitychange", restartPolling);
 
-  loadTicker(true);
   route();
   restartPolling();
 })();

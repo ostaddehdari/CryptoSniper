@@ -48,6 +48,7 @@ def _paper_row(trade):
         "entry": str(trade.entry_price),
         "amount": str(trade.quantity),
         "position_amount": str(position.quantity) if position else "0",
+        "position_entry": str(position.average_entry) if position else None,
         "state": trade.state,
         "open": trade.state
         in {

@@ -35,6 +35,9 @@ class ManualTradeForm(forms.Form):
     tp3 = forms.DecimalField(
         label="TP3", max_digits=32, decimal_places=16, min_value=0.0000000000000001, required=False
     )
+    tp4 = forms.DecimalField(
+        label="TP4", max_digits=32, decimal_places=16, min_value=0.0000000000000001, required=False
+    )
     stop_loss = forms.DecimalField(
         label="حد ضرر (SL)", max_digits=32, decimal_places=16, min_value=0.0000000000000001
     )
@@ -50,7 +53,7 @@ class ManualTradeForm(forms.Form):
     percentage_trailing = forms.BooleanField(label="Trailing", required=False)
     trailing_trigger = forms.ChoiceField(
         label="شروع Trailing",
-        choices=(("tp1", "TP1"), ("tp2", "TP2"), ("tp3", "TP3")),
+        choices=(("tp1", "TP1"), ("tp2", "TP2"), ("tp3", "TP3"), ("tp4", "TP4")),
         required=False,
         initial="tp1",
     )
@@ -84,7 +87,7 @@ class ManualTradeForm(forms.Form):
         for key, field in self.fields.items():
             if key not in {"client_token", "origin_signal"}:
                 field.widget.attrs.setdefault("class", "input")
-            if key in {"entry_price", "tp1", "tp2", "tp3", "stop_loss", "leverage"}:
+            if key in {"entry_price", "tp1", "tp2", "tp3", "tp4", "stop_loss", "leverage"}:
                 field.widget.attrs.update({"inputmode": "decimal", "dir": "ltr"})
             if key in {"capital", "trailing_distance"}:
                 field.widget.attrs.update({"inputmode": "numeric", "dir": "ltr", "step": "1"})
@@ -106,7 +109,7 @@ class ManualTradeForm(forms.Form):
             if step is None or step <= 0:
                 self.add_error("market", "گام قیمت بازار مشخص نیست؛ حساب را همگام‌سازی کنید.")
             else:
-                for name in ("entry_price", "tp1", "tp2", "tp3", "stop_loss"):
+                for name in ("entry_price", "tp1", "tp2", "tp3", "tp4", "stop_loss"):
                     price = data.get(name)
                     if price is not None and price % step != 0:
                         self.add_error(name, "قیمت با گام بازار صرافی سازگار نیست.")
@@ -128,7 +131,7 @@ class ManualTradeForm(forms.Form):
             ):
                 self.add_error("origin_signal", "حساب و بازار باید با سیگنال تأییدشده برابر باشند.")
         entry, stop = data.get("entry_price"), data.get("stop_loss")
-        targets = (data.get("tp1"), data.get("tp2"), data.get("tp3"))
+        targets = (data.get("tp1"), data.get("tp2"), data.get("tp3"), data.get("tp4"))
         if entry is not None and stop is not None and data.get("side"):
             side = data["side"]
             if (side == "long" and stop >= entry) or (side == "short" and stop <= entry):
@@ -142,11 +145,13 @@ class ManualTradeForm(forms.Form):
                 self.add_error("tp1", "هدف‌ها باید به ترتیب و بدون تکرار باشند.")
         if targets[2] and not targets[1]:
             self.add_error("tp3", "TP3 بدون TP2 معتبر نیست.")
+        if targets[3] and not targets[2]:
+            self.add_error("tp4", "TP4 بدون TP3 معتبر نیست.")
         trigger = data.get("trailing_trigger") or "tp1"
         data["trailing_trigger"] = trigger
         if data.get("percentage_trailing"):
-            available = 1 + int(targets[1] is not None) + int(targets[2] is not None)
-            trigger_position = {"tp1": 1, "tp2": 2, "tp3": 3}.get(trigger, 0)
+            available = sum(target is not None for target in targets)
+            trigger_position = {"tp1": 1, "tp2": 2, "tp3": 3, "tp4": 4}.get(trigger, 0)
             if not trigger_position or trigger_position > available:
                 self.add_error(
                     "trailing_trigger",

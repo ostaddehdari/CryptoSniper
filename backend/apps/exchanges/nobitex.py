@@ -7,6 +7,8 @@ from decimal import Decimal
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from .adapters import (
     AuthenticationError,
@@ -207,14 +209,22 @@ class NobitexAdapter(SpotAdapterBase):
     @staticmethod
     def _nobitex_order(item, fallback=None):
         fallback = fallback or {}
-        symbol = fallback.get("symbol") or canonical_symbol(
-            "".join(
-                [
-                    str(item.get("srcCurrency", "")),
-                    str(item.get("dstCurrency", "")),
-                ]
+        # Current receipts identify the pair in market (e.g. BTC-USDT).
+        # Currency display names are not machine-readable asset codes.
+        raw_market = str(item.get("market") or "").upper()
+        if "-" in raw_market or "/" in raw_market:
+            base, quote = raw_market.replace("-", "/").split("/", 1)
+            if quote == "RLS":
+                quote = "IRT"
+            symbol = canonical_symbol("", base, quote)
+            if fallback.get("symbol") and symbol != fallback["symbol"].upper():
+                raise InvalidProviderResponse("nobitex_order_symbol_mismatch")
+        elif fallback.get("symbol"):
+            symbol = fallback["symbol"]
+        else:
+            symbol = canonical_symbol(
+                str(item.get("srcCurrency", "")) + str(item.get("dstCurrency", ""))
             )
-        )
         status = str(item.get("status", "Active")).lower()
         mapped = (
             OrderStatus.FILLED
@@ -227,18 +237,36 @@ class NobitexAdapter(SpotAdapterBase):
         )
         amount = decimal(item.get("amount", fallback.get("amount")))
         filled = decimal(item.get("matchedAmount", 0), allow_zero=True)
+        if filled > amount:
+            raise InvalidProviderResponse("nobitex_order_fill_invalid")
+        execution = str(item.get("execution", fallback.get("order_type", "limit"))).lower()
+        raw_price = item.get("price", fallback.get("price"))
+        if str(raw_price).lower() == "market" and execution in {
+            "market",
+            "stopmarket",
+            "stop_market",
+        }:
+            price = None  # Not a Limit price, not zero, and not a fabricated fill.
+        else:
+            price = decimal(raw_price)
+        timestamp = item.get("created_at")
+        parsed = (
+            parse_datetime(timestamp) if isinstance(timestamp, str) and "T" in timestamp else None
+        )
+        if parsed is not None and timezone.is_naive(parsed):
+            raise InvalidProviderResponse("nobitex_order_timestamp_naive")
         return Order(
             order_id=str(item.get("id", item.get("order", ""))),
             client_order_id=str(item.get("clientOrderId", fallback.get("client_order_id", ""))),
             symbol=symbol.upper(),
             side=str(item.get("type", fallback.get("side", "buy"))).lower(),
-            order_type=str(item.get("execution", fallback.get("order_type", "limit"))).lower(),
+            order_type=execution,
             amount=amount,
-            price=decimal(item.get("price", fallback.get("price"))),
+            price=price,
             filled_amount=filled,
             average_price=decimal(item.get("averagePrice", 0), allow_zero=True) or None,
             status=mapped,
-            created_at=observed_at(item.get("created_at")),
+            created_at=parsed if parsed is not None else observed_at(timestamp),
         )
 
     def place_order(self, **intent):

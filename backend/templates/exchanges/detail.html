@@ -60,6 +60,10 @@
 
   {% if account.environment == 'live' %}
   <div class="s24-panel s24-list-panel">
+    <div class="s24-panel-head"><strong>سفارش‌های واقعی این حساب</strong><span class="s24-status">{{ live_orders|length }}</span></div>
+    <div class="s24-trade-detail">{% for order in live_orders %}<div class="s24-fact"><span>{{ order.market.symbol }} · {{ order.get_side_display }} · #{{ order.pk }}</span><strong>{{ order.get_state_display }}</strong><small>اجرا: {{ order.filled_amount }} از {{ order.amount }} · Limit: {{ order.price }}</small>{% if order.side == 'buy' and order.state == 'filled' %}<a class="s24-button" href="{% url 'exchange-manual-close-preview' order.pk %}">بررسی بستن دستی</a>{% endif %}</div>{% empty %}<div class="s24-empty-inline">هنوز سفارش واقعی ثبت نشده است.</div>{% endfor %}</div>
+  </div>
+  <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><strong>ثبت سفارش واقعی Spot</strong><span class="s24-status">{% if live_enabled %}SERVER ENABLED{% else %}SERVER LOCKED{% endif %}</span></div>
     <p class="s24-muted">فقط Limit Order؛ Live به‌صورت پیش‌فرض قفل است.</p>
     {% if live_enabled and account.trading_enabled and account.permissions.can_withdraw == False %}

@@ -26,7 +26,7 @@
         hour: "2-digit", minute: "2-digit", second: "2-digit"
       });
     }
-    if (!force && (inFlight || now - lastFetch < 15000)) return;
+    if (document.hidden || inFlight || (!force && now - lastFetch < 1750)) return;
     inFlight = true;
     lastFetch = now;
     try {
@@ -35,7 +35,7 @@
         cache: "no-store",
         headers: { Accept: "application/json" }
       });
-      if (!response.ok) return;
+      if (!response.ok) throw new Error("ticker unavailable");
       const payload = await response.json();
       if (usd) usd.textContent = fmt(payload.usdt_usd);
       if (toman) toman.textContent = fmt(payload.usdt_toman);
@@ -51,7 +51,7 @@
   }
 
   refreshTicker(true);
-  setInterval(() => refreshTicker(false), 5000);
+  setInterval(() => refreshTicker(false), 2000);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) refreshTicker(true);
   });

@@ -16,7 +16,7 @@ def _decimal(value):
 
 
 def _symbol(value):
-    text = str(value or "").upper().replace("_", "").replace("-", "")
+    text = str(value or "").upper().replace("-", "")
     if "/" in text:
         return text
     for quote in ("USDT", "USDC", "BTC", "ETH", "IRT", "RLS"):
@@ -46,27 +46,36 @@ def normalized_external(item):
     side = str(payload.get("side", "")).lower()
     if not side and "isBuyer" in payload:
         side = "buy" if payload.get("isBuyer") else "sell"
+    entry_keys = (
+        ("average_price", "avgPrice", "averagePrice")
+        if item.kind == "order"
+        else ("average_price", "avgPrice", "averagePrice", "price")
+    )
     entry = next(
         (
             _decimal(payload.get(key))
-            for key in ("average_price", "avgPrice", "averagePrice", "price")
+            for key in entry_keys
             if _decimal(payload.get(key)) is not None
         ),
         None,
     )
+    amount_keys = (
+        ("filled_amount", "executedQty", "matchedAmount", "dealVolume")
+        if item.kind == "order"
+        else (
+            "filled_amount",
+            "executedQty",
+            "matchedAmount",
+            "dealVolume",
+            "qty",
+            "quantity",
+            "amount",
+        )
+    )
     amount = next(
         (
             _decimal(payload.get(key))
-            for key in (
-                "filled_amount",
-                "executedQty",
-                "matchedAmount",
-                "dealVolume",
-                "qty",
-                "quantity",
-                "amount",
-                "origQty",
-            )
+            for key in amount_keys
             if _decimal(payload.get(key)) is not None
         ),
         None,
@@ -107,7 +116,11 @@ def normalized_external(item):
     )
     manageable = (
         side == "buy"
+        and item.archived_at is None
+        and bool(item.external_id)
         and not (item.kind == "order" and payload.get("observed_open") is False)
+        and entry is not None
+        and entry > 0
         and amount is not None
         and amount > 0
         and (

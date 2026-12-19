@@ -65,3 +65,9 @@ Celery پایه در S01 و simulator پایه در S03 ساخته می‌شون
 - [برنامه ماشینی](plan.json)
 - [وضعیت اجرای واقعی](progress.json)
 - [پروپوزال اصلی بدون تغییر](source/proposal-original.txt)
+
+### اصلاحیه S31-W06 (۱۹ دسامبر ۲۰۲۶)
+
+[۲۸ تسک و معیار پذیرش](reports/stage-31-w06-plan.md)؛ استقرار فقط پس از آزمون.
+
+نتیجه W06: نصب نسخه `df3af288f53f8d2dd4734ee363a43db8b81d32fd` در SRUN با [Runner موفق](https://github.com/ostaddehdari/deployment-center/actions/runs/50527592699)؛ ۲۷/۲۸ تسک پذیرفته، T14 فرم دستی TP4 باقی است. Live off.

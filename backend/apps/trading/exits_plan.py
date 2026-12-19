@@ -41,7 +41,7 @@ def ensure_exits(trade_id):
         return existing, False
     source = trade.snapshot
     raw_targets = source.get("targets")
-    if not isinstance(raw_targets, list) or not 1 <= len(raw_targets) <= 3:
+    if not isinstance(raw_targets, list) or not 1 <= len(raw_targets) <= 4:
         raise ValidationError("Snapshot اهداف معتبر ندارد.")
     shares = [_decimal(t["share_percent"]) for t in raw_targets]
     if sum(shares, Decimal("0")) != Decimal("100"):
@@ -90,7 +90,7 @@ def ensure_exits(trade_id):
     TradeTarget.objects.bulk_create(targets)
     percentage = bool(source.get("percentage_trailing"))
     trigger_code = source.get("trailing_trigger") or "tp1"
-    trigger_target = {"tp1": 1, "tp2": 2, "tp3": 3}.get(trigger_code)
+    trigger_target = {"tp1": 1, "tp2": 2, "tp3": 3, "tp4": 4}.get(trigger_code)
     if trigger_target is None or trigger_target > len(prices):
         raise ValidationError("شروع Trailing با TPهای Snapshot هم‌خوان نیست.")
     distance = _decimal(source.get("trailing_distance_percent", "1"))

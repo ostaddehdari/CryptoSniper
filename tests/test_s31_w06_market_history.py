@@ -30,6 +30,7 @@ class Fixture:
         query = parse_qs(urlsplit(url).query)
         self.queries.append(query)
         if self.code == "lbank":
+            assert urlsplit(url).hostname == "api.lbkex.com"
             start = int(query["time"][0])
             return {
                 "result": "true",
@@ -170,3 +171,23 @@ def test_300_bars_and_cached_provider_isolation_when_remote_fails(client, django
         assert len(older["candles"]) == 300
         assert older["candles"][-1]["time"] < result["candles"][0]["time"]
     assert AuditLog.objects.filter(owner=owner, event_type="marketdata.history_failed").exists()
+
+
+@pytest.mark.django_db
+def test_lbank_bad_ohlc_row_does_not_discard_valid_candles():
+    end = datetime(2026, 11, 1, tzinfo=UTC)
+    start = end - timedelta(minutes=15)
+    t = int(start.timestamp())
+    transport = Fixture("lbank")
+    with patch.object(
+        transport,
+        "request",
+        return_value={
+            "result": "true",
+            "error_code": 0,
+            "data": [[t, "10", "12", "9", "11", "1"], [t + 300, "15", "12", "9", "11", "1"]],
+        },
+    ):
+        count = fetch_lbank_history("BTC/USDT", start, end, interval="5m", transport=transport)
+    assert count == 1 and count.invalid_rows == 1
+    assert HistoricalCandle.objects.filter(provider="lbank_public").count() == 1

@@ -62,6 +62,33 @@ def test_bitunix_history_keeps_pair_provenance_and_rejects_wrong_symbol():
 
 
 @pytest.mark.django_db
+def test_bitunix_discards_bad_ohlc_without_losing_valid_history():
+    now = timezone.now().replace(microsecond=0)
+    valid = {
+        "symbol": "BTCUSDT",
+        "ts": (now - timedelta(minutes=5)).isoformat(),
+        "open": "10",
+        "high": "12",
+        "low": "9",
+        "close": "11",
+        "volume": "3",
+    }
+    invalid = {**valid, "ts": now.isoformat(), "open": "13"}
+    transport = BitunixCandleTransport([valid, invalid])
+    count = fetch_bitunix_history(
+        "BTC/USDT", now - timedelta(hours=1), now, interval="5m", transport=transport
+    )
+    assert count == 1 and count.invalid_rows == 1
+    assert HistoricalCandle.objects.filter(provider="bitunix_public").count() == 1
+    transport.rows = [invalid]
+    with pytest.raises(ValidationError) as exc:
+        fetch_bitunix_history(
+            "BTC/USDT", now - timedelta(hours=1), now, interval="5m", transport=transport
+        )
+    assert exc.value.history_code == "invalid_ohlc"
+
+
+@pytest.mark.django_db
 @override_settings(MARKETDATA_REMOTE_HISTORY_ENABLED=True)
 def test_bitunix_trade_chart_does_not_substitute_binance_history(client, django_user_model):
     owner = django_user_model.objects.create_user(username="bitunix-chart-owner")

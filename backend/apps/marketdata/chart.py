@@ -312,8 +312,9 @@ def api_chart(request):
     except (ValueError, TypeError, OSError, OverflowError):
         return JsonResponse({"error": "invalid_before"}, status=400)
     end = before - timedelta(milliseconds=1) if before else now
-    start = end - timedelta(milliseconds=step_ms * (bars + 10))
     code = market.exchange.adapter_code
+    fetch_limit = bars + (50 if code in {"bitunix", "lbank"} else 10)
+    start = end - timedelta(milliseconds=step_ms * fetch_limit)
     fetchers = {
         "binance": fetch_binance_history,
         "bitunix": fetch_bitunix_history,
@@ -341,9 +342,13 @@ def api_chart(request):
                     )
                 else:
                     count = fetchers[code](
-                        market.symbol, start, end, interval=interval, limit=bars + 10
+                        market.symbol, start, end, interval=interval, limit=fetch_limit
                     )
-                history_state = {"status": "fresh" if count else "empty", "error": None}
+                invalid_rows = getattr(count, "invalid_rows", 0)
+                history_state = {
+                    "status": "partial" if invalid_rows else ("fresh" if count else "empty"),
+                    "error": f"invalid_ohlc_rows:{invalid_rows}" if invalid_rows else None,
+                }
                 cache.set(history_key, history_state, HISTORY_REFRESH_SECONDS)
             except ValidationError as error:
                 reason = getattr(error, "history_code", "invalid_provider_response")

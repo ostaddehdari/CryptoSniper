@@ -1,6 +1,7 @@
 """Public historical-candle acquisition with strict normalization and bounded pages."""
 
 import json
+import logging
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -14,12 +15,14 @@ from django.utils.dateparse import parse_datetime
 
 from .models import HistoricalCandle
 
+logger = logging.getLogger(__name__)
+
 BINANCE_KLINES = "https://api.binance.com/api/v3/klines"
 BITUNIX_KLINES = "https://openapi.bitunix.com/api/spot/v1/market/kline/history"
 NOBITEX_KLINES = "https://apiv2.nobitex.ir/market/udf/history"
 BITUNIX_INTERVALS = {"1m": "1", "5m": "5", "15m": "15", "1h": "60", "4h": "240", "1d": "D"}
 NOBITEX_INTERVALS = BITUNIX_INTERVALS
-LBANK_KLINES = "https://api.lbank.info/v2/kline.do"
+LBANK_KLINES = "https://api.lbkex.com/v2/kline.do"
 WEEX_KLINES = "https://api-spot.weex.com/api/v3/market/historyKlines"
 OURBIT_KLINES = "https://api.ourbit.com/api/v3/klines"
 LBANK_INTERVALS = {
@@ -45,6 +48,15 @@ class HistoryError(ValidationError):
     def __init__(self, code):
         self.history_code = code
         super().__init__("دریافت تاریخچه عمومی بازار ناموفق بود.", code=code)
+
+
+class HistoryCount(int):
+    """Persisted row count with diagnostics for rejected, malformed observations."""
+
+    def __new__(cls, value, invalid_rows=0):
+        result = super().__new__(cls, value)
+        result.invalid_rows = invalid_rows
+        return result
 
 
 class PublicJsonTransport:
@@ -105,6 +117,7 @@ def fetch_bitunix_history(symbol, start, end, *, interval="1h", limit=300, trans
     ):
         raise ValidationError("پاسخ کندل Bitunix معتبر نیست.")
     candles = []
+    invalid_rows = 0
     for item in payload["data"]:
         if not isinstance(item, dict):
             raise ValidationError("ساختار کندل Bitunix معتبر نیست.")
@@ -121,10 +134,15 @@ def fetch_bitunix_history(symbol, start, end, *, interval="1h", limit=300, trans
             raise ValidationError("زمان کندل Bitunix معتبر نیست.")
         if observed < start or observed > end:
             continue
-        prices = [_decimal(item.get(key)) for key in ("open", "high", "low", "close")]
-        opening, high, low, closing = prices
-        if low <= 0 or not (low <= opening <= high and low <= closing <= high):
-            raise ValidationError("محدوده قیمت کندل Bitunix معتبر نیست.")
+        try:
+            opening, high, low, closing = [
+                _decimal(item.get(key)) for key in ("open", "high", "low", "close")
+            ]
+            volume = _decimal(item.get("volume", 0))
+            _validate_ohlc(opening, high, low, closing)
+        except ValidationError:
+            invalid_rows += 1
+            continue
         candles.append(
             HistoricalCandle(
                 provider="bitunix_public",
@@ -136,9 +154,15 @@ def fetch_bitunix_history(symbol, start, end, *, interval="1h", limit=300, trans
                 high_price=high,
                 low_price=low,
                 close_price=closing,
-                volume=_decimal(item.get("volume", 0)),
+                volume=volume,
             )
         )
+    if invalid_rows:
+        logger.warning(
+            "Bitunix %s %s: rejected %s malformed candle rows", symbol, interval, invalid_rows
+        )
+        if not candles:
+            raise HistoryError("invalid_ohlc")
     candles = list({row.open_time: row for row in candles}.values())
     HistoricalCandle.objects.bulk_create(
         candles,
@@ -154,7 +178,7 @@ def fetch_bitunix_history(symbol, start, end, *, interval="1h", limit=300, trans
         ),
         unique_fields=("provider", "symbol", "interval", "open_time"),
     )
-    return len(candles)
+    return HistoryCount(len(candles), invalid_rows)
 
 
 def fetch_nobitex_history(symbol, start, end, *, interval="1h", limit=300, transport=None):
@@ -308,7 +332,9 @@ def _validate_ohlc(opening, high, low, closing):
         raise HistoryError("invalid_ohlc")
 
 
-def _array_candles(payload, provider, symbol, interval, start, end, *, milliseconds, limit):
+def _array_candles(
+    payload, provider, symbol, interval, start, end, *, milliseconds, limit, rejected=None
+):
     if not isinstance(payload, list) or len(payload) > limit:
         raise HistoryError("invalid_payload")
     result = {}
@@ -318,8 +344,14 @@ def _array_candles(payload, provider, symbol, interval, start, end, *, milliseco
         observed = _timestamp(item[0], milliseconds=milliseconds)
         if not start <= observed <= end:
             continue
-        opening, high, low, closing, volume = map(_decimal, item[1:6])
-        _validate_ohlc(opening, high, low, closing)
+        try:
+            opening, high, low, closing, volume = map(_decimal, item[1:6])
+            _validate_ohlc(opening, high, low, closing)
+        except ValidationError:
+            if rejected is None:
+                raise
+            rejected.append(observed)
+            continue
         result[observed] = HistoricalCandle(
             provider=provider,
             symbol=symbol.upper(),
@@ -374,18 +406,27 @@ def fetch_lbank_history(symbol, start, end, *, interval="1h", limit=300, transpo
         or str(payload.get("error_code", 0)) != "0"
     ):
         raise HistoryError("provider_rejected")
-    return _store_candles(
-        _array_candles(
-            payload.get("data"),
-            "lbank_public",
-            symbol,
-            interval,
-            start,
-            end,
-            milliseconds=False,
-            limit=limit,
-        )
+    # A successful public response may contain isolated inconsistent OHLC rows.
+    # Never widen price bounds or manufacture data to make them valid.
+    rejected = []
+    rows = _array_candles(
+        payload.get("data"),
+        "lbank_public",
+        symbol,
+        interval,
+        start,
+        end,
+        milliseconds=False,
+        limit=limit,
+        rejected=rejected,
     )
+    if rejected:
+        logger.warning(
+            "LBank %s %s: rejected %s malformed candle rows", symbol, interval, len(rejected)
+        )
+        if not rows:
+            raise HistoryError("invalid_ohlc")
+    return HistoryCount(_store_candles(rows), len(rejected))
 
 
 def fetch_weex_history(symbol, start, end, *, interval="1h", limit=300, transport=None):

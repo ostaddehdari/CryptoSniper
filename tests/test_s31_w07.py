@@ -74,3 +74,37 @@ def test_account_spot_usdt_not_margin_or_other_user(client, django_user_model):
     assert not reply.json()["live"]["market_supported"]
     client.force_login(stranger)
     assert client.get(url).status_code == 404
+
+
+def test_nobitex_read_market_receipt_without_inventing_limit_price():
+    from apps.exchanges.adapters import OrderStatus, UnsupportedOperationError
+    from apps.exchanges.nobitex import NobitexAdapter
+
+    receipt = NobitexAdapter._nobitex_order(
+        {
+            "id": 1234,
+            "market": "BTC-USDT",
+            "type": "buy",
+            "execution": "Market",
+            "price": "market",
+            "amount": "0.01",
+            "matchedAmount": "0.01",
+            "averagePrice": "65000",
+            "status": "Done",
+            "created_at": "2026-12-19T12:30:00+00:00",
+            "clientOrderId": "fixture-1",
+        }
+    )
+    assert receipt.symbol == "BTC/USDT" and receipt.status == OrderStatus.FILLED
+    assert receipt.order_type == "market" and receipt.price is None
+    assert receipt.average_price == Decimal("65000")
+    assert receipt.filled_amount == Decimal("0.01")
+    assert receipt.created_at.isoformat() == "2026-12-19T12:30:00+00:00"
+    # A parsed historical market receipt does NOT grant authorization for writes.
+    with pytest.raises(UnsupportedOperationError):
+        NobitexAdapter(environment="sandbox").place_order(
+            symbol="BTC/USDT",
+            order_type="market",
+            side="buy",
+            amount=Decimal("0.01"),
+        )

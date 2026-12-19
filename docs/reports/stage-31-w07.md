@@ -14,3 +14,5 @@
 آزمون‌های افزوده: TP4 تا ایجاد چهار هدف در Paper، موجودی فقط حساب مالک، اجرای Paper Market و idempotency. پذیرش نهایی وابسته به CI واقعی با PostgreSQL/Redis، مرورگر و استقرار نسخهٔ SHA-pinned پس از کنترل‌های پذیرش است.
 
 بررسی محلی: Ruff check/format، syntax JS، Django check و makemigrations --check موفق؛ ۳ آزمون واحد منتخب پاس. اتصال PostgreSQL محلی رد شد، پس آزمون‌های نیازمند DB/Redis و smoke واقعی باید CI اجرا شوند.
+
+تطبیق خواندنی رسید نوبیتکس: بر مبنای مستند رسمی https://github.com/nobitex/docs-api/blob/master/source/includes/_market_trade.md ، فیلد market و created_at در رسیدهای ISO و مقدار price=market تفکیک شده‌اند. قیمت Limit جعل نمی‌شود؛ حجم و averagePrice واقعی خوانده می‌شوند. سه تست قرارداد منتخب پاس، شامل منع ارسال Market حتی در Sandbox تا پذیرش مستقل. عدم وجود taker_fee در قرارداد فعلی fetch_markets و عدم اثبات مجوز Spot/no-withdraw هنوز مانع اجرای واقعی است.

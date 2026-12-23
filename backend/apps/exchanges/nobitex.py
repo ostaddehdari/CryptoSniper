@@ -555,13 +555,27 @@ class NobitexAdapter(SpotAdapterBase):
         return self._nobitex_order(payload.get("order", payload))
 
     def fetch_open_orders(self):
-        payload = self._request(
-            "GET",
-            "/market/orders/list",
-            {"status": "open", "tradeType": "spot", "details": 2},
-            signed=True,
-        )
-        return [self._nobitex_order(item) for item in payload.get("orders", [])]
+        orders = []
+        for page in range(1, 3):
+            payload = self._request(
+                "GET",
+                "/market/orders/list",
+                {
+                    "status": "open",
+                    "tradeType": "spot",
+                    "details": 2,
+                    "page": page,
+                    "pageSize": 100,
+                },
+                signed=True,
+            )
+            rows = payload.get("orders")
+            if not isinstance(rows, list) or len(rows) > 100:
+                raise InvalidProviderResponse("nobitex_open_orders_invalid")
+            orders.extend(self._nobitex_order(item) for item in rows)
+            if len(rows) < 100:
+                break
+        return orders
 
     def fetch_trade_history(self):
         payload = self._request("GET", "/market/trades/list", signed=True)

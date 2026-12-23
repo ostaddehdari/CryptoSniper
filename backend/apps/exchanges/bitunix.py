@@ -412,8 +412,13 @@ class BitunixAdapter(SpotAdapterBase):
             {"symbol": provider_symbol(symbol)},
             signed=True,
         )
-        rows = payload if isinstance(payload, list) else payload.get("data", [])
-        return [self._bitunix_order(item) for item in rows]
+        rows = payload.get("data") if isinstance(payload, dict) else payload
+        if not isinstance(rows, list) or len(rows) > 200:
+            raise InvalidProviderResponse("bitunix_pending_rows_invalid")
+        orders = [self._bitunix_order(item) for item in rows]
+        if any(order.symbol != symbol.upper() or not order.order_id for order in orders):
+            raise InvalidProviderResponse("bitunix_pending_identity_mismatch")
+        return orders
 
     def fetch_trade_history(self):
         payload = self._request(

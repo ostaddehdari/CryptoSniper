@@ -210,10 +210,32 @@ class LbankAdapter(SpotAdapterBase):
             raise InvalidProviderResponse("lbank_order_not_found")
         return self._lbank_order(rows[0])
 
-    def fetch_open_orders(self):
-        payload = self._request("POST", "/v2/orders_info_no_deal.do", signed=True)
-        rows = payload.get("orders", payload if isinstance(payload, list) else [])
-        return [self._lbank_order(item) for item in rows]
+    def fetch_open_orders(self, symbol=None):
+        """Bounded legacy V2 observation; V3 requires a separate integration."""
+        if not symbol:
+            raise UnsupportedOperationError("LBank سفارش‌های باز را به تفکیک بازار می‌پذیرد.")
+        orders = []
+        for page in range(1, 3):
+            payload = self._request(
+                "POST",
+                "/v2/orders_info_no_deal.do",
+                {
+                    "symbol": self._provider_symbol(symbol),
+                    "current_page": page,
+                    "page_length": 100,
+                },
+                signed=True,
+            )
+            rows = payload.get("orders") if isinstance(payload, dict) else payload
+            if not isinstance(rows, list) or len(rows) > 100:
+                raise InvalidProviderResponse("lbank_pending_rows_invalid")
+            batch = [self._lbank_order(item) for item in rows]
+            if any(order.symbol != symbol.upper() or not order.order_id for order in batch):
+                raise InvalidProviderResponse("lbank_pending_identity_mismatch")
+            orders.extend(batch)
+            if len(rows) < 100:
+                break
+        return orders
 
     def fetch_trade_history(self):
         payload = self._request(

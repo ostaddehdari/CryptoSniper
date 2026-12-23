@@ -198,7 +198,9 @@ def test_provider_read_submit_cancel_and_reconcile_contract_fixture(code):
     assert adapter.cancel_order(receipt.order_id).order_id == receipt.order_id
     assert adapter.fetch_order(receipt.order_id).order_id == receipt.order_id
     open_orders = (
-        adapter.fetch_open_orders("BTC/USDT") if code == "bitunix" else adapter.fetch_open_orders()
+        adapter.fetch_open_orders("BTC/USDT")
+        if code in {"bitunix", "lbank"}
+        else adapter.fetch_open_orders()
     )
     assert open_orders[0].order_id == receipt.order_id
     if code == "bitunix":
@@ -264,4 +266,6 @@ def test_nobitex_open_orders_uses_current_spot_filter():
         "details": ["2"],
         "status": ["open"],
         "tradeType": ["spot"],
+        "page": ["1"],
+        "pageSize": ["100"],
     }

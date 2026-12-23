@@ -16,6 +16,7 @@ on:
       - backend/static/js/**
       - backend/templates/**
       - scripts/smoke.py
+      - scripts/stage33_workspace_smoke.py
       - tests/**
   workflow_dispatch:
 permissions:

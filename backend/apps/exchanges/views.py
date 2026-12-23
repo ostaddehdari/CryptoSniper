@@ -128,6 +128,7 @@ def exchange_account_detail(request, pk):
             "balances": latest_balances(account),
             "markets": markets,
             "live_enabled": settings.LIVE_TRADING_ENABLED,
+            "live_readiness": _live_readiness(account),
             "live_order_form": LiveSpotOrderForm(request.user, account),
             "live_orders": LiveSpotOrder.objects.filter(owner=request.user, account=account)[:20],
             "replacement_form": NobitexCredentialReplacementForm()
@@ -403,6 +404,80 @@ def revoke_exchange_account(request, pk):
     return redirect("exchange-center")
 
 
+def _live_readiness(account):
+    """Report observed scope separately from the account and provider execution gates."""
+    from apps.exchanges.adapters import SPOT_PROVIDER_CONTRACTS
+    from apps.exchanges.market_wire import MARKET_TEST_MODES
+    from apps.operations.acceptance import market_provider_acceptance, spot_provider_acceptance
+    from apps.operations.models import AccountControl
+
+    provider = account.exchange.adapter_code
+    acceptance = spot_provider_acceptance(provider) if provider in SPOT_PROVIDER_CONTRACTS else None
+    market = market_provider_acceptance(provider)
+    live_account = account.environment == UserExchangeAccount.Environment.LIVE
+    read_authenticated = bool(
+        account.status == UserExchangeAccount.Status.CONNECTED
+        and account.credentials_encrypted
+        and account.permissions.get("can_read") is True
+    )
+    spot_scope_verified = bool(
+        read_authenticated
+        and account.permissions.get("can_trade_spot") is True
+        and account.permissions.get("can_withdraw") is False
+    )
+    paused = live_account and AccountControl.objects.filter(account=account, paused=True).exists()
+    provider_accepted = bool(acceptance and acceptance["status"] == "accepted")
+    blockers = []
+
+    def block(code, label):
+        blockers.append({"code": code, "label": label})
+
+    if not live_account:
+        block("not_live_account", "حساب اصلی Live انتخاب نشده است.")
+    if not read_authenticated:
+        block("read_unverified", "اتصال و مجوز خواندن تأیید نشده است.")
+    if not spot_scope_verified:
+        block("spot_scope_unverified", "مجوز Spot و خاموش بودن برداشت تأیید نشده است.")
+    if not settings.LIVE_TRADING_ENABLED:
+        block("server_disabled", "اجرای Live روی سرور خاموش است.")
+    if not account.trading_enabled:
+        block("account_disabled", "دروازه اجرای معامله برای این حساب فعال نیست.")
+    if paused:
+        block("account_paused", "ورود سفارش جدید برای این حساب متوقف شده است.")
+    if not provider_accepted:
+        block("provider_unaccepted", "پذیرش مستقل موتور Live این صرافی کامل نیست.")
+
+    market_blockers = list(blockers)
+    if not market["accepted"]:
+        market_blockers.append(
+            {
+                "code": "market_unaccepted",
+                "label": "پذیرش مستقل اجرای Market این صرافی کامل نیست.",
+            }
+        )
+    return {
+        "global_enabled": settings.LIVE_TRADING_ENABLED,
+        "provider_accepted": provider_accepted,
+        "read_authenticated": read_authenticated,
+        "spot_scope_verified": spot_scope_verified,
+        "account_trading_enabled": account.trading_enabled,
+        "account_paused": paused,
+        "permissions_verified": bool(
+            spot_scope_verified and account.trading_enabled and not paused
+        ),
+        "limit_ready": not blockers,
+        "market_ready": not market_blockers,
+        "blockers": blockers,
+        "market_blockers": market_blockers,
+        "market_supported": not market_blockers,
+        "market_implementation": market,
+        "market_test_mode": MARKET_TEST_MODES.get(provider, "simulator"),
+        "sandbox_account": account.environment == "sandbox",
+        "missing_evidence": acceptance["missing_evidence"] if acceptance else [],
+        "mainnet_missing_evidence": acceptance["mainnet_missing_evidence"] if acceptance else [],
+    }
+
+
 def _account_payload(account):
     return {
         "id": account.pk,
@@ -464,33 +539,7 @@ def api_exchange_account(request, pk):
             "captured_at": snapshot.captured_at.isoformat(),
             "stale": snapshot.captured_at < timezone.now() - timedelta(minutes=15),
         }
-    from apps.exchanges.adapters import SPOT_PROVIDER_CONTRACTS
-    from apps.exchanges.market_wire import MARKET_TEST_MODES
-    from apps.operations.acceptance import market_provider_acceptance, spot_provider_acceptance
-
-    provider = account.exchange.adapter_code
-    acceptance = spot_provider_acceptance(provider) if provider in SPOT_PROVIDER_CONTRACTS else None
-    live = {
-        "global_enabled": settings.LIVE_TRADING_ENABLED,
-        "provider_accepted": bool(acceptance and acceptance["status"] == "accepted"),
-        "permissions_verified": bool(
-            account.trading_enabled
-            and account.permissions.get("can_read") is True
-            and account.permissions.get("can_trade_spot") is True
-            and account.permissions.get("can_withdraw") is False
-        ),
-        "market_supported": bool(
-            settings.LIVE_TRADING_ENABLED
-            and account.environment == "live"
-            and account.trading_enabled
-            and market_provider_acceptance(provider)["accepted"]
-        ),
-        "market_implementation": market_provider_acceptance(provider),
-        "market_test_mode": MARKET_TEST_MODES.get(provider, "simulator"),
-        "sandbox_account": account.environment == "sandbox",
-        "missing_evidence": acceptance["missing_evidence"] if acceptance else [],
-        "mainnet_missing_evidence": acceptance["mainnet_missing_evidence"] if acceptance else [],
-    }
+    live = _live_readiness(account)
     response = JsonResponse(
         {"account": _account_payload(account), "spot_usdt": balance, "live": live}
     )

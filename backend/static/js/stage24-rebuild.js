@@ -588,14 +588,16 @@
     const paper=selectedCapabilities?.account?.environment==="paper" && selectedCapabilities?.account?.exchange==="simulator";
     const live=selectedCapabilities?.live;
     const note=qs("[data-entry-mode-note]");
+    const blockers = (isMarket ? live?.market_blockers : live?.blockers) || [];
+    const reason = blockers.map(item => item.label).join(" ");
     if(isMarket)note.textContent=paper
       ? "Market: اجرای شبیه‌ساز Paper پس از تأیید طرح و کنترل قیمت؛ بدون ارسال سفارش واقعی."
-      : live?.market_supported && live?.permissions_verified
+      : live?.market_ready
         ? "Market: پس از تأیید جداگانه، سفارش واقعی ارسال می‌شود؛ قیمت اجرا تضمین‌شده نیست."
-        : "Market واقعی هنوز برای این صرافی پذیرفته نشده است؛ قیمت فقط برآورد است.";
-    else note.textContent=live?.global_enabled&&live?.provider_accepted&&live?.permissions_verified
+        : `Market واقعی در دسترس نیست؛ قیمت فقط برآورد است. ${reason}`;
+    else note.textContent=live?.limit_ready
       ? "Limit: بعد از ساخت و تأیید طرح، مسیر بررسی سفارش واقعی در دسترس است."
-      : "Limit: پیش‌نویس بدون سفارش واقعی؛ Live نیازمند پذیرش صرافی و مجوز حساب است.";
+      : `Limit: پیش‌نویس بدون سفارش واقعی. ${reason || "Live نیازمند پذیرش صرافی و مجوز حساب است."}`;
   }
 
   function updateNewTradeMode() {

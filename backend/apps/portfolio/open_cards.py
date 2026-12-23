@@ -265,9 +265,10 @@ def api_open_cards(request):
     selected = request.GET.get("account", "")
     if selected and (not selected.isascii() or not selected.isdecimal() or len(selected) > 18):
         return JsonResponse({"error": "invalid_account"}, status=400)
-    if selected and not UserExchangeAccount.objects.filter(
-        owner=request.user, pk=int(selected)
-    ).exists():
+    if (
+        selected
+        and not UserExchangeAccount.objects.filter(owner=request.user, pk=int(selected)).exists()
+    ):
         return JsonResponse({"error": "account_not_found"}, status=404)
     return JsonResponse(
         {

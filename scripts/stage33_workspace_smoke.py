@@ -202,6 +202,70 @@ def run():
         assert page.locator("[data-shell-usdt-toman]").inner_text() == "90,000"
         assert page.locator('[data-shell-route="overview"]').get_attribute("aria-current") == "page"
         assert page.locator("html").get_attribute("data-theme") == "light"
+        # Real chart front-end with bounded, ordered OHLCV fixture candles.
+        page.evaluate(
+            """() => {
+                const panel=document.createElement('article');
+                panel.id='chart33-fixture';panel.className='s24-panel s24-chart-panel';
+                panel.innerHTML='<div class="s24-chart-wrap"><canvas></canvas></div><p></p>';
+                document.querySelector('.s24-workspace').append(panel);
+                const canvas=panel.querySelector('canvas'),status=panel.querySelector('p');
+                const rows=Array.from({length:300},(_,i)=>({
+                    time:1767225600+i*60,open:100+i/10,high:101+i/10,
+                    low:99+i/10,close:100.5+i/10,volume:i+1
+                }));
+                window.chartFixture={canvas,status,payload:{
+                    market:{id:99,symbol:'BTC/USDT',price_unit:'USDT'},
+                    interval:'1m',candles:rows,overlay:{levels:[
+                        {kind:'entry',label:'Entry',price:101},
+                        {kind:'tp4',label:'TP4',price:145},
+                        {kind:'sl',label:'SL',price:95}
+                    ]}
+                }};
+                const f=window.chartFixture;
+                window.CryptoSniperChart.render(f.canvas,f.status,f.payload);
+                window.CryptoSniperChart.setHistoryLoader(f.canvas,async before=>({
+                    candles:[{time:before-60,open:100,high:101,low:99,close:100,volume:1}]
+                }));
+            }"""
+        )
+        chart = page.locator("#chart33-fixture")
+        chart.scroll_into_view_if_needed()
+        page.wait_for_function(
+            "document.querySelector('#chart33-fixture p').textContent.includes('300')"
+        )
+        chart.get_by_role("button", name="قدیمی‌تر").click()
+        canvas = chart.locator("canvas")
+        canvas.hover(position={"x": 40, "y": 45})
+        page.wait_for_function(
+            "document.querySelector('#chart33-fixture output').textContent.includes(' | O ')"
+        )
+        anchor = chart.locator("output").inner_text()
+        page.evaluate(
+            """() => {
+                const f=window.chartFixture,previous=f.payload.candles.at(-1);
+                f.payload.candles=[{...previous,time:previous.time+60}];
+                window.CryptoSniperChart.render(f.canvas,f.status,f.payload);
+            }"""
+        )
+        page.wait_for_function(
+            "document.querySelector('#chart33-fixture p').textContent.includes('301')"
+        )
+        assert chart.locator("output").inner_text() == anchor
+        chart.get_by_role("button", name="دریافت تاریخچه قبل").click()
+        page.wait_for_function(
+            "document.querySelector('#chart33-fixture p').textContent.includes('302')"
+        )
+        chart.get_by_role("button", name="تمام‌صفحه").click()
+        page.wait_for_function("document.fullscreenElement?.id === 'chart33-fixture'")
+        chart.get_by_role("button", name="خروج از تمام‌صفحه").click()
+        page.wait_for_function("!document.fullscreenElement")
+        page.evaluate(
+            """() => {
+                window.CryptoSniperChart.destroy(window.chartFixture.canvas);
+                document.querySelector('#chart33-fixture').remove();
+            }"""
+        )
 
         def contrast():
             return page.evaluate(

@@ -24,6 +24,7 @@ def test_limit_intent_replay_and_pending_buy_reservation(django_user_model, monk
     owner = django_user_model.objects.create_user(username="limit-intent-integrity")
     account = create_simulator_account(owner)
     sync_exchange_account(account)
+    account.refresh_from_db()
     account.environment = "live"
     account.save()
     market = ExchangeMarket.objects.get(

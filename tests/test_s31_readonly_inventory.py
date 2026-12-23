@@ -27,7 +27,7 @@ def test_five_provider_readonly_inventory_is_deduplicated(code, django_user_mode
         permissions={"can_read": True, "can_trade_spot": False, "can_withdraw": False},
         trading_enabled=False,
     )
-    if code == "bitunix":
+    if code in {"bitunix", "lbank"}:
         base, _ = Asset.objects.get_or_create(symbol="BTC")
         quote, _ = Asset.objects.get_or_create(symbol="USDT")
         market, _ = ExchangeMarket.objects.get_or_create(
@@ -36,8 +36,9 @@ def test_five_provider_readonly_inventory_is_deduplicated(code, django_user_mode
             market_type="spot",
             defaults={"base_asset": base, "quote_asset": quote},
         )
-        watchlist = Watchlist.objects.create(owner=user, name="bitunix fixture")
+        watchlist = Watchlist.objects.create(owner=user, name=f"{code} fixture")
         WatchlistItem.objects.create(watchlist=watchlist, market=market)
+    if code == "bitunix":
         unrelated = ExternalObservation.objects.create(
             account=account,
             kind="order",

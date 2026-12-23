@@ -40,6 +40,7 @@ def ready(request):
 urlpatterns = [
     path("manifest.webmanifest", views.web_manifest, name="web-manifest"),
     path("app/", views.app_shell, name="app-shell"),
+    path("portfolio/", views.portfolio_redirect, name="portfolio-compat"),
     path("service-worker.js", views.service_worker, name="service-worker"),
     path("reports/", report_views.center, name="reports"),
     path("reports/export.csv", report_views.export_csv, name="report-csv"),

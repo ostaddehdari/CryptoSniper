@@ -1,0 +1,190 @@
+"""Focused browser test using the real Django template and isolated read-only fixtures."""
+
+import mimetypes
+import os
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import django
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.test")
+django.setup()
+
+from django.conf import settings  # noqa: E402
+from django.contrib.auth import get_user_model  # noqa: E402
+from django.contrib.staticfiles import finders  # noqa: E402
+from django.test import Client  # noqa: E402
+from django.urls import reverse  # noqa: E402
+
+
+def run():
+    user, _ = get_user_model().objects.get_or_create(username="stage33-ui-fixture")
+    client = Client()
+    client.force_login(user)
+    rendered = client.get(reverse("app-shell")).content.decode()
+    calls = 0
+    fx = {"failure": False, "rise": False}
+
+    with sync_playwright() as browser_api:
+        browser = browser_api.chromium.launch()
+        page = browser.new_page(viewport={"width": 1440, "height": 950}, reduced_motion="reduce")
+
+        def respond(route):
+            nonlocal calls
+            path = urlsplit(route.request.url).path
+            if path.endswith("/app/"):
+                return route.fulfill(content_type="text/html", body=rendered)
+            if "/static/" in path:
+                rel = path.split("/static/", 1)[1]
+                file = Path(settings.STATIC_ROOT) / rel
+                if not file.is_file():
+                    found = finders.find(rel)
+                    if not found:
+                        return route.fulfill(status=404)
+                    file = Path(found)
+                return route.fulfill(
+                    body=file.read_bytes(),
+                    content_type=mimetypes.guess_type(file)[0] or "application/octet-stream",
+                )
+            if "header-ticker" in path:
+                calls += 1
+                if fx["failure"]:
+                    return route.fulfill(status=503, json={"error": "fixture"})
+                pairs = {}
+                for i, provider in enumerate(("nobitex", "bitunix", "lbank")):
+                    pairs[provider] = {
+                        "BTC/USDT": {
+                            "provider": provider,
+                            "price": str(65000 + i * 100 + int(fx["rise"])),
+                            "stale": False,
+                            "observed_at": "2026-01-01T00:00:00Z",
+                            "change_percent": "0.1",
+                        },
+                        "ETH/USDT": {
+                            "provider": provider,
+                            "price": str(3500 + i * 100 - int(fx["rise"])),
+                            "stale": provider == "lbank",
+                            "observed_at": "2026-01-01T00:00:00Z",
+                            "change_percent": "-0.1",
+                        },
+                    }
+                return route.fulfill(
+                    json={
+                        "markets": pairs,
+                        "toman": {"price": "90000", "provider": "nobitex", "stale": False},
+                        "stale": True,
+                    }
+                )
+            if "open-cards" in path:
+                return route.fulfill(json={"cards": []})
+            if "/api/v1/dashboard/" in path:
+                return route.fulfill(
+                    json={
+                        "open_trades": 0,
+                        "active_signals": 0,
+                        "capital_usdt": {
+                            "live": {
+                                "known_rows": 2,
+                                "known_total": "2.36638138",
+                                "known_free": "1.36638138",
+                                "known_locked": "1",
+                                "complete": False,
+                                "unknown_accounts": 1,
+                                "as_of": "2026-01-01T00:00:00Z",
+                            },
+                            "paper": {
+                                "known_rows": 1,
+                                "known_total": "10000",
+                                "complete": True,
+                            },
+                        },
+                        "live_usdt_total_known": "1.36638138",
+                        "live_usdt_unknown": 0,
+                        "accounts": [],
+                    }
+                )
+            return route.fulfill(status=404)
+
+        page.route("http://stage33.test/**", respond)
+        page.goto("http://stage33.test/app/#/overview")
+        page.locator("[data-overview-capital]").wait_for()
+        page.wait_for_function(
+            "document.querySelector('[data-overview-capital]').textContent === '2.4 USDT'"
+        )
+        assert page.locator("[data-overview-capital-free]").inner_text() == "1.4 USDT"
+        assert page.locator("[data-overview-capital-locked]").inner_text() == "1.0 USDT"
+        assert "پوشش ناقص" in page.locator("[data-overview-capital-status]").inner_text()
+        assert "10,000.0 USDT" in page.locator("[data-overview-paper-capital]").inner_text()
+        assert page.locator("[data-shell-market]").count() == 6
+        page.wait_for_function("document.querySelector('[data-shell-market]').textContent !== '—'")
+        assert page.locator('[data-shell-market="bitunix:BTC/USDT"]').inner_text() == "65,100"
+        assert page.locator('[data-shell-market="lbank:ETH/USDT"]').evaluate(
+            "el => el.classList.contains('s32-quote-stale')"
+        )
+        assert page.locator("[data-shell-usdt-toman]").inner_text() == "90,000"
+        assert page.locator('[data-shell-route="overview"]').get_attribute("aria-current") == "page"
+        assert page.locator("html").get_attribute("data-theme") == "light"
+
+        def contrast():
+            return page.evaluate(
+                """() => {
+                    function lum(c) {
+                      const n = c.match(/[\\d.]+/g).map(Number).slice(0,3).map(x => {
+                        x /= 255; return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4;
+                      });
+                      return .2126*n[0]+.7152*n[1]+.0722*n[2];
+                    }
+                    const card = document.querySelector('.s24-ticker');
+                    const a = lum(getComputedStyle(card.querySelector('span')).color);
+                    const b = lum(getComputedStyle(card).backgroundColor);
+                    return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+                }"""
+            )
+
+        assert contrast() >= 4.5
+        page.locator("[data-shell-theme]").click()
+        assert page.locator("html").get_attribute("data-theme") == "dark"
+        assert contrast() >= 4.5
+        page.locator("[data-shell-nav-toggle]").click()
+        assert page.locator("[data-shell-nav-toggle]").get_attribute("aria-expanded") == "false"
+        assert page.locator(".s33-nav-label").first.is_hidden()
+        page.reload()
+        assert page.locator("html").get_attribute("data-theme") == "dark"
+        assert page.locator("[data-shell-nav-toggle]").get_attribute("aria-expanded") == "false"
+        page.locator("[data-shell-nav-toggle]").click()
+        assert page.locator(".s33-nav-label").first.is_visible()
+        page.locator("[data-shell-theme]").click()
+        assert page.locator("html").get_attribute("data-theme") == "light"
+        for width in (375, 768, 1440):
+            page.set_viewport_size({"width": width, "height": 900})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        page.set_viewport_size({"width": 375, "height": 900})
+        page.locator("[data-shell-nav-toggle]").click()
+        assert page.locator(".s24-sidebar").is_hidden()
+        page.locator("[data-shell-nav-toggle]").click()
+        assert page.locator(".s24-sidebar").is_visible()
+        page.set_viewport_size({"width": 1440, "height": 950})
+        fx["rise"] = True
+        page.wait_for_function(
+            """() => document.querySelector('[data-shell-market="nobitex:BTC/USDT"]')
+              .classList.contains('s33-price-rise')"""
+        )
+        assert page.locator('[data-shell-market="nobitex:ETH/USDT"]').evaluate(
+            "el => el.classList.contains('s33-price-fall')"
+        )
+        fx["failure"] = True
+        page.wait_for_function(
+            "document.querySelector('[data-shell-price-status]').textContent.includes('نیست')"
+        )
+        assert page.locator("[data-shell-market].s32-quote-stale").count() == 6
+        assert calls >= 3
+        browser.close()
+    print("PASS S33 workspace contrast, navigation, mobile, ticker, and capital display")
+
+
+if __name__ == "__main__":
+    run()

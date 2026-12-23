@@ -148,12 +148,33 @@
       node.textContent = "اطلاعات معاملات باز در دسترس نیست.";
     } finally { openCardsBusy = false; }
   }
+  function renderCapital(capital, failed = false) {
+    const node = qs("[data-overview-capital]");
+    if (!node) return;
+    const live = capital?.live;
+    const known = !failed && !!live?.known_rows;
+    const amount = key => known ? money(live[key], "USDT") + " USDT" : "—";
+    node.textContent = amount("known_total");
+    qs("[data-overview-capital-free]").textContent = amount("known_free");
+    qs("[data-overview-capital-locked]").textContent = amount("known_locked");
+    const status = qs("[data-overview-capital-status]");
+    status.dataset.status = failed ? "error" : !live || !live.complete ? "partial" : "complete";
+    status.textContent = failed ? "خواندن دارایی ناموفق بود" : !live ? "حساب واقعی ثبت نشده" :
+      live.complete ? "پوشش کامل دارایی Spot" : `پوشش ناقص؛ ${live.unknown_accounts} حساب با دارایی نامعلوم یا قدیمی`;
+    qs("[data-overview-capital-time]").textContent = known && live.as_of ?
+      "قدیمی‌ترین زمان داده معتبر: " + faDate(live.as_of) : "زمان داده معتبر: —";
+    const paper = qs("[data-overview-paper-capital]");
+    paper.hidden = failed || !capital?.paper;
+    paper.textContent = paper.hidden ? "" : "دارایی Paper (جدا از واقعی): " +
+      (capital.paper.known_rows ? money(capital.paper.known_total,"USDT") + " USDT" : "—") +
+      (capital.paper.complete ? "" : " · پوشش ناقص");
+  }
   function renderCompactAccounts(accounts) {
     const node = qs("[data-overview-compact-accounts]");
     if (!node) return;
     node.innerHTML = (accounts || []).map(account => {
-      const balance = account.balances?.find(b => b.wallet === "spot" && b.asset === "USDT");
-      return '<div class="s32-account-row"><div><strong>'+esc(account.label || account.id)+'</strong><small>'+esc(account.exchange)+' · '+esc(account.environment)+'</small></div><div><strong dir="ltr">'+(balance && !balance.stale?money(balance.available, "USDT")+" USDT":"—")+'</strong><small>تتر آزاد Spot</small></div></div>';
+      const valuation = account.spot_usdt_valuation;
+      return '<div class="s32-account-row"><div><strong>'+esc(account.label || account.id)+'</strong><small>'+esc(account.exchange)+' · '+esc(account.environment)+'</small></div><div><strong dir="ltr">'+(valuation?.known_rows?money(valuation.known_total,"USDT")+" USDT":"—")+'</strong><small>'+(valuation?.complete?"ارزش Spot":"پوشش ناقص")+'</small></div></div>';
     }).join("") || '<p class="s24-muted">حسابی موجود نیست.</p>';
   }
   let overviewBusy = false;
@@ -163,6 +184,7 @@
     overviewBusy = true;
     try {
       const payload = await api(appPath("/api/v1/dashboard/"));
+      renderCapital(payload.capital_usdt);
       renderCompactAccounts(payload.accounts);
       const openNode = qs("[data-overview-open]");
       const todayNode = qs("[data-overview-today]");
@@ -172,11 +194,13 @@
       if (todayNode) todayNode.textContent = n(payload.today_trades, "0");
       if (signalsNode) signalsNode.textContent = n(payload.active_signals, "0");
       if (asofNode) asofNode.textContent = "آخرین بروزرسانی: " + faDate(payload.as_of);
-      qs("[data-overview-usdt]").textContent = payload.usdt_unknown && Number(payload.usdt_total_known) === 0
-        ? "—" : money(payload.usdt_total_known, "USDT") + " USDT";
-      qs("[data-overview-usdt-status]").textContent = payload.usdt_unknown
-        ? `${payload.usdt_unknown} حساب با موجودی نامعلوم یا قدیمی` : "موجودی آزاد Spot";
+      qs("[data-overview-usdt]").textContent = !payload.capital_usdt?.live || (payload.live_usdt_unknown && Number(payload.live_usdt_total_known) === 0)
+        ? "—" : money(payload.live_usdt_total_known, "USDT") + " USDT";
+      qs("[data-overview-usdt-status]").textContent = !payload.capital_usdt?.live ? "حساب واقعی ثبت نشده" : payload.live_usdt_unknown
+        ? `${payload.live_usdt_unknown} حساب با موجودی نامعلوم یا قدیمی` : "موجودی آزاد حساب‌های واقعی Spot";
     } catch (error) {
+      renderCapital(null, true);
+      qs("[data-overview-usdt]").textContent = "—";
       qs("[data-overview-usdt-status]").textContent = error.message;
       const accounts = qs("[data-overview-compact-accounts]");
       if (accounts) accounts.textContent = "موجودی در دسترس نیست.";

@@ -9,6 +9,60 @@
   const toman = document.querySelector("[data-shell-usdt-toman]");
   const clock = document.querySelector("[data-shell-live-time]");
   const status = document.querySelector("[data-shell-price-status]");
+  const navToggle = root.querySelector("[data-shell-nav-toggle]");
+  const themeToggle = root.querySelector("[data-shell-theme]");
+  const mobile = window.matchMedia("(max-width: 760px)");
+  let collapsed = false;
+  try { collapsed = localStorage.getItem("cs-nav-collapsed") === "1"; } catch (_) {}
+  let mobileClosed = false;
+  const renderNav = () => {
+    const closed = mobile.matches ? mobileClosed : collapsed;
+    root.dataset.navCollapsed = String(closed);
+    navToggle?.setAttribute("aria-expanded", String(!closed));
+    const label = closed ? "باز کردن منو" : "جمع کردن منو";
+    navToggle?.setAttribute("aria-label", label);
+    if (navToggle) navToggle.title = label;
+  };
+  navToggle?.addEventListener("click", () => {
+    if (mobile.matches) mobileClosed = !mobileClosed;
+    else {
+      collapsed = !collapsed;
+      try { localStorage.setItem("cs-nav-collapsed", collapsed ? "1" : "0"); } catch (_) {}
+    }
+    renderNav();
+  });
+  mobile.addEventListener("change", renderNav);
+  renderNav();
+  const renderTheme = () => {
+    const dark = document.documentElement.dataset.theme === "dark";
+    if (!themeToggle) return;
+    themeToggle.setAttribute("aria-pressed", String(dark));
+    themeToggle.setAttribute("aria-label", dark ? "تم روشن" : "تم تاریک");
+    themeToggle.title = dark ? "تم روشن" : "تم تاریک";
+  };
+  themeToggle?.addEventListener("click", () => {
+    const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem("cs-theme", theme); } catch (_) {}
+    renderTheme();
+  });
+  new MutationObserver(renderTheme).observe(document.documentElement, {
+    attributes: true, attributeFilter: ["data-theme"]
+  });
+  renderTheme();
+  const renderRoute = () => {
+    const unified = document.querySelector("[data-stage24-root]");
+    const route = (location.hash || "#/overview").replace(/^#\/?/, "").split("?")[0];
+    root.querySelectorAll(".s24-nav a").forEach(link => {
+      const active = unified ? link.dataset.shellRoute === route : link.classList.contains("active");
+      if (unified) link.classList.toggle("active", active);
+      if (active) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+  };
+  window.addEventListener("hashchange", renderRoute);
+  renderRoute();
+  const previousPrices = new Map();
   let inFlight = false;
   let lastFetch = 0;
 
@@ -39,9 +93,25 @@
       const payload = await response.json();
       const paint = (el, row, delta) => {
         const has = row?.price !== null && row?.price !== undefined;
+        const identity = el.dataset.shellMarket || "toman";
+        const next = has ? Number(row.price) : NaN;
+        const fresh = has && !row.stale && Number.isFinite(next) && next > 0;
+        const prior = previousPrices.get(identity);
         el.textContent = has ? fmt(row.price) : "—";
+        if (!fresh) {
+          previousPrices.delete(identity);
+          el.classList.remove("s33-price-rise", "s33-price-fall");
+        } else {
+          if (prior !== undefined && next !== prior) {
+            el.classList.remove("s33-price-rise", "s33-price-fall");
+            void el.offsetWidth;
+            el.classList.add(next > prior ? "s33-price-rise" : "s33-price-fall");
+          }
+          previousPrices.set(identity, next);
+        }
         el.classList.toggle("s32-quote-stale", !has || !!row.stale);
-        el.title = has ? `${row.provider} · ${row.observed_at || "زمان نامعلوم"} · ${row.timestamp_source === "provider" ? "زمان صرافی" : "زمان دریافت"}${row.stale ? " · قدیمی" : ""}` : "ناموجود";
+        el.title = has ? `${row.provider || identity.split(":")[0]} · ${row.observed_at || "زمان نامعلوم"} · ${row.timestamp_source === "provider" ? "زمان صرافی" : "زمان دریافت"}${row.stale ? " · قدیمی" : ""}` : "ناموجود";
+        el.setAttribute("aria-label", `${el.textContent} · ${el.title}`);
         if (delta) {
           const value = row?.change_percent;
           const num = Number(value);
@@ -58,11 +128,18 @@
         paint(el, payload.markets?.[provider]?.[symbol], delta);
       });
       if (toman) paint(toman, payload.toman, null);
-      if (status) status.textContent = payload.stale ? "داده قدیمی" : payload.unavailable ? "قیمت ناقص" : "قیمت عمومی";
+      if (status) status.textContent = payload.unavailable ? "قیمت ناقص" : payload.stale ? "داده قدیمی" : "قیمت عمومی";
     } catch (_) {
       // Shell remains usable if public price references are temporarily unavailable.
       if (status) status.textContent = "قیمت در دسترس نیست";
-      [...quotes, toman].filter(Boolean).forEach(el => el.classList.add("s32-quote-stale"));
+      previousPrices.clear();
+      [...quotes, toman].filter(Boolean).forEach(el => {
+        el.classList.add("s32-quote-stale");
+        el.classList.remove("s33-price-rise", "s33-price-fall");
+        el.title = "تازه‌سازی ناموفق؛ قیمت قبلی معتبر نیست";
+        el.setAttribute("aria-label", `${el.textContent} · ${el.title}`);
+      });
+      document.querySelectorAll("[data-shell-change]").forEach(el => { el.textContent = ""; });
     } finally {
       inFlight = false;
     }

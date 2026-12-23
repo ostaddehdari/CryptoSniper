@@ -160,6 +160,16 @@ class UserExchangeAccount(UserOwnedModel):
         ]
         indexes = [models.Index(fields=("owner", "status", "exchange"))]
 
+    @classmethod
+    def has_active_live_connection(cls, owner, exchange, *, exclude_pk=None):
+        accounts = cls.objects.filter(
+            owner=owner, exchange=exchange, environment=cls.Environment.LIVE
+        )
+        accounts = accounts.exclude(status=cls.Status.DISABLED).exclude(credentials_encrypted="")
+        if exclude_pk is not None:
+            accounts = accounts.exclude(pk=exclude_pk)
+        return accounts.exists()
+
     def clean(self):
         super().clean()
         self.label = self.label.strip()

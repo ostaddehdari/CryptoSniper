@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import IntegrityError, transaction
@@ -76,8 +77,8 @@ def add_exchange_account(request):
                 None,
                 "اتصال ذخیره نشد؛ ساختار پایگاه داده یا نام تکراری را بررسی کنید.",
             )
-        except (ValidationError, ImproperlyConfigured, ValueError) as error:
-            form.add_error(None, "; ".join(getattr(error, "messages", [str(error)])))
+        except (ValidationError, ImproperlyConfigured, ValueError):
+            form.add_error(None, "اتصال ذخیره نشد؛ مجوزها و اتصال فعال موجود را بررسی کنید.")
         else:
             try:
                 sync_exchange_account.apply_async(args=[account.pk], queue="maintenance")
@@ -325,20 +326,34 @@ def request_account_sync(request, pk):
 @login_required
 @require_POST
 def enable_exchange_account(request, pk):
-    account = _owned_account(request.user, pk)
-    if account.status != UserExchangeAccount.Status.DISABLED or not account.credentials_encrypted:
-        messages.error(request, "این اتصال برای فعال‌سازی دوباره در دسترس نیست.")
-        return redirect("exchange-account-detail", pk=account.pk)
-    account.status = UserExchangeAccount.Status.PENDING
-    account.trading_enabled = False
-    account.permissions = {}
-    account.save(update_fields=("status", "trading_enabled", "permissions", "updated_at"))
-    record_audit(
-        "exchange_account.reenabled",
-        request=request,
-        user=request.user,
-        metadata={"exchange": account.exchange.code, "account_id": account.pk},
-    )
+    with transaction.atomic():
+        get_user_model().objects.select_for_update().get(pk=request.user.pk)
+        account = get_object_or_404(
+            UserExchangeAccount.objects.for_user(request.user).select_for_update(), pk=pk
+        )
+        if (
+            account.status != UserExchangeAccount.Status.DISABLED
+            or not account.credentials_encrypted
+        ):
+            messages.error(request, "این اتصال برای فعال‌سازی دوباره در دسترس نیست.")
+            return redirect("exchange-account-detail", pk=account.pk)
+        if account.environment == UserExchangeAccount.Environment.LIVE and (
+            UserExchangeAccount.has_active_live_connection(
+                request.user, account.exchange, exclude_pk=account.pk
+            )
+        ):
+            messages.error(request, "برای این صرافی یک اتصال فعال وجود دارد.")
+            return redirect("exchange-account-detail", pk=account.pk)
+        account.status = UserExchangeAccount.Status.PENDING
+        account.trading_enabled = False
+        account.permissions = {}
+        account.save(update_fields=("status", "trading_enabled", "permissions", "updated_at"))
+        record_audit(
+            "exchange_account.reenabled",
+            request=request,
+            user=request.user,
+            metadata={"exchange": account.exchange.code, "account_id": account.pk},
+        )
     try:
         sync_exchange_account.apply_async(args=[account.pk], queue="maintenance")
         messages.success(request, "اتصال برای بررسی دوباره در صف قرار گرفت.")
@@ -438,6 +453,12 @@ def _live_readiness(account):
         block("read_unverified", "اتصال و مجوز خواندن تأیید نشده است.")
     if not spot_scope_verified:
         block("spot_scope_unverified", "مجوز Spot و خاموش بودن برداشت تأیید نشده است.")
+        if account.permissions.get("can_trade_spot") is not True:
+            block("spot_permission_missing", "مجوز معامله Spot از پاسخ صرافی تأیید نشده است.")
+        if account.permissions.get("can_withdraw") is True:
+            block("withdraw_enabled", "مجوز برداشت فعال است؛ کلید محدود بدون برداشت لازم است.")
+        elif account.permissions.get("can_withdraw") is not False:
+            block("withdraw_unknown", "خاموش بودن برداشت از پاسخ صرافی تأیید نشده است.")
     if not settings.LIVE_TRADING_ENABLED:
         block("server_disabled", "اجرای Live روی سرور خاموش است.")
     if not account.trading_enabled:

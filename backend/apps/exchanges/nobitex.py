@@ -59,10 +59,7 @@ class NobitexAdapter(SpotAdapterBase):
             return {"Authorization": "Token " + key}
         if not secret:
             raise NobitexPrivateKeyRequired("کلید خصوصی API Key نوبیتکس لازم است.")
-        private_key = Ed25519PrivateKey.from_private_bytes(self._decode_key(secret))
-        public = self._decode_key(key)
-        if private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw) != public:
-            raise NobitexKeyPairInvalid("کلید عمومی و خصوصی نوبیتکس با هم سازگار نیستند.")
+        private_key = self.validate_key_pair(key, secret)
         raw_clock = int(self.clock())
         timestamp = str(raw_clock // 1000 if raw_clock > 10_000_000_000 else raw_clock)
         message = (timestamp + method.upper() + full_path + (body or "")).encode()
@@ -72,6 +69,15 @@ class NobitexAdapter(SpotAdapterBase):
             "Nobitex-Timestamp": timestamp,
             "Nobitex-Signature": signature,
         }
+
+    @classmethod
+    def validate_key_pair(cls, key, secret):
+        """Check the Ed25519 pair offline; no network request or permission claim."""
+        private_key = Ed25519PrivateKey.from_private_bytes(cls._decode_key(secret))
+        public = cls._decode_key(key)
+        if private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw) != public:
+            raise NobitexKeyPairInvalid("کلید عمومی و خصوصی نوبیتکس با هم سازگار نیستند.")
+        return private_key
 
     @staticmethod
     def _decode_key(value):

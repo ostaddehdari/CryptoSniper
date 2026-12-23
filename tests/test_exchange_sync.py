@@ -1,3 +1,4 @@
+import base64
 import json
 from importlib import import_module
 from unittest.mock import patch
@@ -7,6 +8,7 @@ from apps.exchanges.adapters import AuthenticationError, PermissionReport
 from apps.exchanges.models import BalanceSnapshot, Exchange, ExchangeMarket, UserExchangeAccount
 from apps.exchanges.security import set_account_credentials
 from apps.exchanges.services import sync_exchange_account
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from django.db import IntegrityError, connection
 from django.urls import reverse
 
@@ -65,33 +67,26 @@ def test_exchange_pages_are_owner_scoped_and_api_never_returns_ciphertext(
 
 
 @pytest.mark.django_db
-def test_add_simulator_ignores_supplied_secret_and_disable_is_immediate(
-    client, django_user_model, monkeypatch
+def test_public_form_rejects_simulator_but_existing_paper_can_be_disabled(
+    client, django_user_model
 ):
     owner = django_user_model.objects.create_user(username="form-owner")
-    exchange = Exchange.objects.get(code="simulator")
-    queued = []
-    monkeypatch.setattr(
-        "apps.exchanges.views.sync_exchange_account.apply_async",
-        lambda args, queue: queued.append((args, queue)),
-    )
+    account = create_simulator_account(owner)
     client.force_login(owner)
     response = client.post(
         reverse("exchange-account-add"),
         {
-            "exchange": exchange.pk,
-            "label": "دموی من",
+            "exchange": account.exchange_id,
             "environment": "live",
             "api_key": "must-be-ignored",
             "api_secret": "must-be-ignored-too",
-            "passphrase": "must-be-ignored-too",
         },
     )
-    account = UserExchangeAccount.objects.get(owner=owner)
-    assert response.status_code == 302
+    assert response.status_code == 200
+    assert UserExchangeAccount.objects.filter(owner=owner).count() == 1
+    account.refresh_from_db()
     assert account.environment == "paper"
     assert "must-be-ignored" not in account.credentials_encrypted
-    assert queued == [([account.pk], "maintenance")]
     disable = client.post(reverse("exchange-account-disable", args=[account.pk]))
     assert disable.status_code == 302
     account.refresh_from_db()
@@ -136,7 +131,7 @@ def test_disabled_connection_can_reenable_and_revoked_label_can_be_reused(
 def test_account_creation_never_echoes_database_row_on_integrity_error(client, django_user_model):
     owner = django_user_model.objects.create_user(username="account-db-error")
     client.force_login(owner)
-    exchange = Exchange.objects.get(code="simulator")
+    exchange = Exchange.objects.get(code="bitunix")
     private_detail = "encrypted-credential-payload-must-not-leak"
     with patch(
         "apps.exchanges.forms.ExchangeConnectionForm.save",
@@ -144,7 +139,7 @@ def test_account_creation_never_echoes_database_row_on_integrity_error(client, d
     ):
         response = client.post(
             reverse("exchange-account-add"),
-            {"exchange": exchange.pk, "label": "خطای پایگاه داده", "environment": "paper"},
+            {"exchange": exchange.pk, "api_key": "fixture-key", "api_secret": "fixture-secret"},
         )
     assert response.status_code == 200
     assert private_detail not in response.content.decode()
@@ -207,18 +202,22 @@ def test_nobitex_api_key_form_requires_private_key_and_replacement_is_owner_scop
     exchange = Exchange.objects.get(code="nobitex")
     client.force_login(owner)
     add = reverse("exchange-account-add")
+    key = Ed25519PrivateKey.generate()
+    public = base64.urlsafe_b64encode(key.public_key().public_bytes_raw()).decode()
+    private = base64.urlsafe_b64encode(key.private_bytes_raw()).decode()
+    replacement_key = Ed25519PrivateKey.generate()
+    new_public = base64.urlsafe_b64encode(replacement_key.public_key().public_bytes_raw()).decode()
+    new_private = base64.urlsafe_b64encode(replacement_key.private_bytes_raw()).decode()
     payload = {
         "exchange": exchange.pk,
-        "label": "اصلی",
-        "environment": "live",
-        "api_key": "public-key",
+        "api_key": public,
         "nobitex_auth_method": "api_key",
         "no_withdrawal_confirmed": "on",
     }
     response = client.post(add, payload)
     assert response.status_code == 200 and "کلید خصوصی" in response.content.decode()
     assert not UserExchangeAccount.objects.filter(owner=owner, exchange=exchange).exists()
-    payload.update(api_secret="private-key")
+    payload.update(api_secret=private)
     queued = []
     monkeypatch.setattr(
         "apps.exchanges.views.sync_exchange_account.apply_async",
@@ -229,23 +228,23 @@ def test_nobitex_api_key_form_requires_private_key_and_replacement_is_owner_scop
     replace = reverse("exchange-account-replace-credentials", args=[account.pk])
     replacement = {
         "auth_method": "api_key",
-        "api_key": "new-public",
-        "api_secret": "new-private",
+        "api_key": new_public,
+        "api_secret": new_private,
         "no_withdrawal_confirmed": "on",
     }
     assert client.post(replace, replacement, HTTP_ACCEPT="text/html").status_code == 302
-    assert get_account_credentials(account)["api_key"] == "public-key"
+    assert get_account_credentials(account)["api_key"] == public
     assert client.post(reverse("security-step-up"), {"password": "safe-pass"}).status_code == 302
     assert client.post(replace, replacement, HTTP_ACCEPT="text/html").status_code == 302
     account.refresh_from_db()
-    assert get_account_credentials(account)["api_secret"] == "new-private"
+    assert get_account_credentials(account)["api_secret"] == new_private
     assert account.trading_enabled is False and account.status == "pending"
     assert len(queued) == 2
     client.force_login(stranger)
     assert client.post(replace, replacement, HTTP_ACCEPT="text/html").status_code == 302
     # Step-up is checked before account ownership, and never modifies another user's key.
     account.refresh_from_db()
-    assert get_account_credentials(account)["api_key"] == "new-public"
+    assert get_account_credentials(account)["api_key"] == new_public
 
 
 @pytest.mark.django_db

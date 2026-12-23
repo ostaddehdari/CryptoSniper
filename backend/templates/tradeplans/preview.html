@@ -1,4 +1,4 @@
-{% extends 'shell.html' %}{% load tz %}{% block title %}پیش‌نمایش برنامه | CryptoSniper{% endblock %}{% block content %}
+{% extends 'shell.html' %}{% load money_display %}{% load tz %}{% block title %}پیش‌نمایش برنامه | CryptoSniper{% endblock %}{% block content %}
 <section class="s24-page">
   <div class="s24-section-head">
     <div><h1>برنامه {{ plan.market.symbol }}</h1><p>{{ plan.exchange_account.label }} · {{ plan.get_side_display }} · {{ plan.get_status_display }}</p></div>
@@ -11,12 +11,12 @@
     <article class="s24-panel">
       <div class="s24-panel-head"><h2>سرمایه و اندازه</h2><span class="s24-status">ALLOCATION</span></div>
       <div class="s24-detail-facts">
-        <div class="s24-fact"><span>سرمایه</span><strong>{{ snapshot.capital }} {{ snapshot.quote_asset }}</strong></div>
+        <div class="s24-fact"><span>سرمایه</span><strong>{{ snapshot.capital|money_display:snapshot.quote_asset }} {{ snapshot.quote_asset }}</strong></div>
         <div class="s24-fact"><span>Quantity محاسبه‌شده</span><strong>{{ snapshot.quantity }}</strong></div>
-        <div class="s24-fact"><span>Notional</span><strong>{{ snapshot.notional }}</strong></div>
+        <div class="s24-fact"><span>Notional</span><strong>{{ snapshot.notional|money_display:snapshot.quote_asset }}</strong></div>
         <div class="s24-fact"><span>اهرم</span><strong>{{ snapshot.leverage }}x</strong></div>
-        <div class="s24-fact"><span>کارمزد ورودی تخمینی</span><strong>{{ snapshot.estimated_entry_fee }}</strong></div>
-        <div class="s24-fact"><span>وثیقه و کارمزد</span><strong>{{ snapshot.estimated_collateral_and_entry_fee }}</strong></div>
+        <div class="s24-fact"><span>کارمزد ورودی تخمینی</span><strong>{{ snapshot.estimated_entry_fee|money_display:snapshot.quote_asset }}</strong></div>
+        <div class="s24-fact"><span>وثیقه و کارمزد</span><strong>{{ snapshot.estimated_collateral_and_entry_fee|money_display:snapshot.quote_asset }}</strong></div>
       </div>
     </article>
     <article class="s24-panel">

@@ -1,4 +1,4 @@
-{% extends 'shell.html' %}{% block title %}پیش‌نمایش سفارش واقعی | CryptoSniper{% endblock %}{% block content %}
+{% extends 'shell.html' %}{% load money_display %}{% block title %}پیش‌نمایش سفارش واقعی | CryptoSniper{% endblock %}{% block content %}
 <section class="s24-page">
   <div class="s24-section-head"><div><h1>بررسی نهایی سفارش واقعی</h1><p>{{ plan.exchange_account.exchange.name }} · {{ plan.exchange_account.label }} · {{ plan.market.symbol }}</p></div><a class="s24-button" href="{% url 'manual-preview' plan.pk %}">بازگشت به برنامه</a></div>
   {% for message in messages %}<div class="s24-panel s24-notice" role="status">{{ message }}</div>{% endfor %}
@@ -9,8 +9,8 @@
       <div class="s24-fact"><span>بازار</span><strong dir="ltr">{{ plan.market.symbol }}</strong></div>
       <div class="s24-fact"><span>مقدار</span><strong>{{ intent.amount }} {{ plan.market.base_asset.symbol }}</strong></div>
       <div class="s24-fact"><span>قیمت {% if intent.order_type == "market" %}مرجع Market{% else %}Limit{% endif %}</span><strong>{{ intent.price }} {{ plan.market.quote_asset.symbol }}</strong></div>
-      <div class="s24-fact"><span>ارزش سفارش</span><strong>{{ intent.notional }} {{ plan.market.quote_asset.symbol }}</strong></div>
-      <div class="s24-fact"><span>حداکثر کارمزد تخمینی</span><strong>{{ intent.estimated_fee }} {{ plan.market.quote_asset.symbol }}</strong></div>
+      <div class="s24-fact"><span>ارزش سفارش</span><strong>{{ intent.notional|money_display:plan.market.quote_asset.symbol }} {{ plan.market.quote_asset.symbol }}</strong></div>
+      <div class="s24-fact"><span>حداکثر کارمزد تخمینی</span><strong>{{ intent.estimated_fee|money_display:plan.market.quote_asset.symbol }} {{ plan.market.quote_asset.symbol }}</strong></div>
       <div class="s24-fact"><span>مبلغ ذخیرهٔ تخمینی</span><strong>{{ intent.reserve }} {{ plan.market.quote_asset.symbol }}</strong></div>
     </div>
     <p class="s24-muted">این سفارش فقط ورود دستی است. قیمت مرجع Market تضمین قیمت نهایی نیست. SL، TP و Trailing برنامه هنوز به صرافی فرستاده نمی‌شوند و حفاظت خودکار این معامله فعال نمی‌شود. پس از ثبت، وضعیت اجرا را در حساب صرافی بررسی کنید. پیش‌نمایش تا ۲ دقیقه معتبر است.</p>

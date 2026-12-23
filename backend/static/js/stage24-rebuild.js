@@ -53,6 +53,10 @@
     return new Intl.NumberFormat("en-US", { maximumFractionDigits: 8 }).format(num);
   }
 
+  function money(value, unit) {
+    return unit === "USDT" ? window.CryptoSniperMoney.usdt(value) : n(value);
+  }
+
   function faDate(value) {
     if (!value) return "—";
     try {
@@ -127,7 +131,7 @@
     const label = card.kind === "paper" ? "Paper" : card.origin_label;
     const tp = (card.targets || []).map(t => '<span class="s32-target">TP'+esc(t.slot)+(t.slot===4?' (قدیمی)':'')+' · '+n(t.price)+' · '+esc(({waiting:"منتظر",partial:"بخشی اجرا شد",filled:"تکمیل",cancelled:"لغو",unverified:"تأیید نشده"})[t.state] || t.state)+'</span>').join("");
     return '<article class="s32-trade-card"><header><strong dir="ltr">'+esc(card.symbol)+'</strong><small>'+esc(card.account_label)+' · '+esc(card.exchange)+'</small></header><small>'+esc(label)+' · '+esc(card.state_label || card.state)+'</small>'+
-      sparkline(card.sparkline)+'<dl><div><dt>ورود</dt><dd>'+n(card.position_entry || card.entry)+' '+unit+'</dd></div><div><dt>قیمت '+(quote?.stale?"قدیمی":"فعلی")+'</dt><dd>'+n(quote?.price)+' '+unit+'</dd></div><div><dt>سود و زیان ناخالص</dt><dd class="'+(pnl!==null?(Number(pnl)>=0?"s32-up":"s32-down"):"")+'">'+(pnl===null?"—":n(pnl)+" "+unit)+'</dd></div><div><dt>برآورد کارمزد خروج</dt><dd>'+(card.estimated_exit_fee===null?"نامعلوم":n(card.estimated_exit_fee)+" "+unit)+'</dd></div><div><dt>SL</dt><dd>'+n(card.stop_loss)+' '+unit+'</dd></div><div><dt>فاصله SL</dt><dd>'+ (card.stop_distance_percent===null?"—":n(card.stop_distance_percent)+"%")+'</dd></div></dl>'+
+      sparkline(card.sparkline)+'<dl><div><dt>ورود</dt><dd>'+n(card.position_entry || card.entry)+' '+unit+'</dd></div><div><dt>قیمت '+(quote?.stale?"قدیمی":"فعلی")+'</dt><dd>'+n(quote?.price)+' '+unit+'</dd></div><div><dt>سود و زیان ناخالص</dt><dd class="'+(pnl!==null?(Number(pnl)>=0?"s32-up":"s32-down"):"")+'">'+(pnl===null?"—":money(pnl, card.unit)+" "+unit)+'</dd></div><div><dt>برآورد کارمزد خروج</dt><dd>'+(card.estimated_exit_fee===null?"نامعلوم":money(card.estimated_exit_fee, card.unit)+" "+unit)+'</dd></div><div><dt>SL</dt><dd>'+n(card.stop_loss)+' '+unit+'</dd></div><div><dt>فاصله SL</dt><dd>'+ (card.stop_distance_percent===null?"—":n(card.stop_distance_percent)+"%")+'</dd></div></dl>'+
       '<div class="s32-targets">'+(tp || '<small>اهداف ثبت‌شده ندارد</small>')+'</div><small>'+esc(card.protection || "حفاظت تأیید نشده")+' · Trailing: '+esc(({active:"فعال در موتور",configured:"تنظیم‌شده",off:"خاموش"})[card.trailing] || "نامعلوم")+'</small><small>'+esc(quote?.observed_at ? faDate(quote.observed_at) : "بدون قیمت")+'</small></article>';
   }
   async function loadOpenCards() {
@@ -149,7 +153,7 @@
     if (!node) return;
     node.innerHTML = (accounts || []).map(account => {
       const balance = account.balances?.find(b => b.wallet === "spot" && b.asset === "USDT");
-      return '<div class="s32-account-row"><div><strong>'+esc(account.label || account.id)+'</strong><small>'+esc(account.exchange)+' · '+esc(account.environment)+'</small></div><div><strong dir="ltr">'+(balance && !balance.stale?n(balance.available)+" USDT":"—")+'</strong><small>تتر آزاد Spot</small></div></div>';
+      return '<div class="s32-account-row"><div><strong>'+esc(account.label || account.id)+'</strong><small>'+esc(account.exchange)+' · '+esc(account.environment)+'</small></div><div><strong dir="ltr">'+(balance && !balance.stale?money(balance.available, "USDT")+" USDT":"—")+'</strong><small>تتر آزاد Spot</small></div></div>';
     }).join("") || '<p class="s24-muted">حسابی موجود نیست.</p>';
   }
   let overviewBusy = false;
@@ -169,7 +173,7 @@
       if (signalsNode) signalsNode.textContent = n(payload.active_signals, "0");
       if (asofNode) asofNode.textContent = "آخرین بروزرسانی: " + faDate(payload.as_of);
       qs("[data-overview-usdt]").textContent = payload.usdt_unknown && Number(payload.usdt_total_known) === 0
-        ? "—" : n(payload.usdt_total_known) + " USDT";
+        ? "—" : money(payload.usdt_total_known, "USDT") + " USDT";
       qs("[data-overview-usdt-status]").textContent = payload.usdt_unknown
         ? `${payload.usdt_unknown} حساب با موجودی نامعلوم یا قدیمی` : "موجودی آزاد Spot";
     } catch (error) {
@@ -206,9 +210,9 @@
       selectedCapabilities=payload;
       updateEntryNote();
       const balance = payload.spot_usdt;
-      output.textContent=balance ? `${n(balance.free)} USDT` : "—";
+      output.textContent=balance ? `${money(balance.free, "USDT")} USDT` : "—";
       meta.textContent=balance
-        ? `مسدود: ${n(balance.locked)} · کل: ${n(balance.total)} · ${balance.stale ? "موجودی قدیمی؛ " : ""}${faDate(balance.captured_at)}`
+        ? `مسدود: ${money(balance.locked, "USDT")} · کل: ${money(balance.total, "USDT")} · ${balance.stale ? "موجودی قدیمی؛ " : ""}${faDate(balance.captured_at)}`
         : "موجودی تتر نامعلوم؛ حساب را همگام‌سازی کنید.";
     } catch (error) {
       if (generation === balanceGeneration && select.value === account) {
@@ -489,7 +493,7 @@
         if(!cell)continue;
         cell.textContent=quote?.price ? n(quote.price)+(quote.stale?" (قدیمی)":"") : "—";
         const pnl=row.kind==="paper"&&response.paper_gross_pnl?.[String(row.id)];
-        if(pnl!==undefined&&pnl!==false){const small=document.createElement("small");small.textContent=" · PnL ناخالص تقریبی "+n(pnl);cell.append(small);}
+        if(pnl!==undefined&&pnl!==false){const small=document.createElement("small");small.textContent=" · PnL ناخالص تقریبی "+money(pnl, row.symbol?.split("/")[1]);cell.append(small);}
       }
     }catch(_){/* quote unavailable; no order-state inference */}
     finally{marksBusy=false;}

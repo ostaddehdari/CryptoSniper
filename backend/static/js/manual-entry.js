@@ -135,8 +135,9 @@
     const exitFee = units * stop * fee;
     const loss = units * Math.abs(price - stop) + entryFee + exitFee;
     const fmt = new Intl.NumberFormat("fa-IR", {maximumFractionDigits: 8});
+    const money = value => context?.balance?.asset === "USDT" ? window.CryptoSniperMoney.usdt(value, "fa-IR") : fmt.format(value);
     const stale = context?.balance?.stale ? " · موجودی قدیمی؛ همگام‌سازی لازم است" : "";
-    feePreview.textContent = `حجم تقریبی ${fmt.format(units)} · کارمزد ورود ${fmt.format(entryFee)} · خروج در SL ${fmt.format(exitFee)} · زیان در SL حدود ${fmt.format(loss)} ${context?.balance?.asset || ""}${stale}. مبلغ قطعی و گام بازار در پیش‌نمایش سرور محاسبه می‌شود.`;
+    feePreview.textContent = `حجم تقریبی ${fmt.format(units)} · کارمزد ورود ${money(entryFee)} · خروج در SL ${money(exitFee)} · زیان در SL حدود ${money(loss)} ${context?.balance?.asset || ""}${stale}. مبلغ قطعی و گام بازار در پیش‌نمایش سرور محاسبه می‌شود.`;
   }
 
   function setCapitalForLoss() {
@@ -214,7 +215,7 @@
       const price = data.quote && !data.price_stale ? data.quote.price : "ناموجود یا قدیمی";
       if (mode?.value === "market" && entry) entry.value = data.quote && !data.price_stale ? data.quote.price : "";
       context = data;
-      const balance = data.balance?.free ?? "—";
+      const balance = data.balance?.asset === "USDT" ? window.CryptoSniperMoney.usdt(data.balance.free, "fa-IR") : data.balance?.free ?? "—";
       hint.textContent = `قیمت فعلی: ${price} · موجودی آزاد: ${balance} ${data.balance?.asset ?? ""}${data.balance?.stale ? " (قدیمی)" : ""} · سقف اهرم: ${data.market?.max_leverage ?? "—"}×`;
       previewFees();
       showDistances();

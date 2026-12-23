@@ -1,4 +1,4 @@
-{% extends 'shell.html' %}{% block title %}{{ account.label }} | CryptoSniper{% endblock %}{% block content %}
+{% extends 'shell.html' %}{% load money_display %}{% block title %}{{ account.label }} | CryptoSniper{% endblock %}{% block content %}
 <section class="s24-page">
   <div class="s24-section-head">
     <div><h1>{{ account.label }}</h1><p>{{ account.exchange.name }} · {{ account.get_environment_display }} · {{ account.credential_hint }}</p></div>
@@ -49,19 +49,19 @@
     </article>
     <article class="s24-panel">
       <div class="s24-panel-head"><strong>آخرین موجودی</strong><span class="s24-muted">{% if account.last_sync_at %}{{ account.last_sync_at|date:'Y/m/d H:i' }}{% else %}همگام نشده{% endif %}</span></div>
-      {% if balances %}<div class="s24-trade-detail">{% for balance in balances %}<div class="s24-fact"><span>{{ balance.asset.symbol }}</span><strong>{{ balance.total_balance|floatformat:8 }}</strong><small>آزاد {{ balance.free_balance|floatformat:8 }} · قفل {{ balance.locked_balance|floatformat:8 }}</small></div>{% endfor %}</div>{% else %}<div class="s24-empty-inline">پس از Sync، موجودی‌ها اینجا دیده می‌شوند.</div>{% endif %}
+      {% if balances %}<div class="s24-trade-detail">{% for balance in balances %}<div class="s24-fact"><span>{{ balance.asset.symbol }}</span><strong>{% if balance.asset.symbol == 'USDT' %}{{ balance.total_balance|money_display:balance.asset.symbol }}{% else %}{{ balance.total_balance|floatformat:8 }}{% endif %}</strong><small>آزاد {% if balance.asset.symbol == 'USDT' %}{{ balance.free_balance|money_display:balance.asset.symbol }}{% else %}{{ balance.free_balance|floatformat:8 }}{% endif %} · قفل {% if balance.asset.symbol == 'USDT' %}{{ balance.locked_balance|money_display:balance.asset.symbol }}{% else %}{{ balance.locked_balance|floatformat:8 }}{% endif %}</small></div>{% endfor %}</div>{% else %}<div class="s24-empty-inline">پس از Sync، موجودی‌ها اینجا دیده می‌شوند.</div>{% endif %}
     </article>
   </div>
 
   <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><strong>بازارهای این صرافی</strong><span class="s24-status">{{ markets|length }} MARKET</span></div>
-    {% if markets %}<div class="s24-table-scroll"><table class="s24-table"><thead><tr><th>بازار</th><th>نوع</th><th>حداقل سفارش</th><th>گام مقدار</th><th>حداقل ارزش</th><th>اهرم</th></tr></thead><tbody>{% for market in markets %}<tr><td><strong dir="ltr">{{ market.symbol }}</strong></td><td>{{ market.get_market_type_display }}</td><td>{{ market.min_amount|default:'—' }}</td><td>{{ market.amount_step|default:'—' }}</td><td>{{ market.min_notional|default:'—' }}</td><td>{% if market.metadata.leverage_status == 'not_reported' %}—{% else %}{{ market.max_leverage }}×{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="s24-empty-inline">بازارها هنوز همگام نشده‌اند.</div>{% endif %}
+    {% if markets %}<div class="s24-table-scroll"><table class="s24-table"><thead><tr><th>بازار</th><th>نوع</th><th>حداقل سفارش</th><th>گام مقدار</th><th>حداقل ارزش</th><th>اهرم</th></tr></thead><tbody>{% for market in markets %}<tr><td><strong dir="ltr">{{ market.symbol }}</strong></td><td>{{ market.get_market_type_display }}</td><td>{{ market.min_amount|default:'—' }}</td><td>{{ market.amount_step|default:'—' }}</td><td>{{ market.min_notional|money_display:market.quote_asset.symbol }}</td><td>{% if market.metadata.leverage_status == 'not_reported' %}—{% else %}{{ market.max_leverage }}×{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="s24-empty-inline">بازارها هنوز همگام نشده‌اند.</div>{% endif %}
   </div>
 
   {% if account.environment == 'live' %}
   <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><strong>سفارش‌های واقعی این حساب</strong><span class="s24-status">{{ live_orders|length }}</span></div>
-    <div class="s24-trade-detail">{% for order in live_orders %}<div class="s24-fact"><span>{{ order.market.symbol }} · {{ order.get_side_display }} · #{{ order.pk }}</span><strong>{{ order.get_state_display }}</strong><small>اجرا: {{ order.filled_amount }} از {{ order.amount }} · {{ order.get_order_type_display }}: {{ order.price }}{% if order.provider_fee_amount != None %} · کارمزد گزارش‌شده: {{ order.provider_fee_amount }} {{ order.provider_fee_asset|default:"واحد تأیید نشده" }}{% endif %}</small>{% if order.side == 'buy' and order.state == 'filled' %}<a class="s24-button" href="{% url 'exchange-manual-close-preview' order.pk %}">بررسی بستن دستی</a>{% endif %}</div>{% empty %}<div class="s24-empty-inline">هنوز سفارش واقعی ثبت نشده است.</div>{% endfor %}</div>
+    <div class="s24-trade-detail">{% for order in live_orders %}<div class="s24-fact"><span>{{ order.market.symbol }} · {{ order.get_side_display }} · #{{ order.pk }}</span><strong>{{ order.get_state_display }}</strong><small>اجرا: {{ order.filled_amount }} از {{ order.amount }} · {{ order.get_order_type_display }}: {{ order.price }}{% if order.provider_fee_amount != None %} · کارمزد گزارش‌شده: {{ order.provider_fee_amount|money_display:order.provider_fee_asset }} {{ order.provider_fee_asset|default:"واحد تأیید نشده" }}{% endif %}</small>{% if order.side == 'buy' and order.state == 'filled' %}<a class="s24-button" href="{% url 'exchange-manual-close-preview' order.pk %}">بررسی بستن دستی</a>{% endif %}</div>{% empty %}<div class="s24-empty-inline">هنوز سفارش واقعی ثبت نشده است.</div>{% endfor %}</div>
   </div>
   <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><strong>ثبت سفارش واقعی Spot</strong><span class="s24-status">{% if live_enabled %}SERVER ENABLED{% else %}SERVER LOCKED{% endif %}</span></div>

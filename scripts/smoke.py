@@ -1,6 +1,7 @@
 """Real service + browser smoke test. Run only against a disposable local development DB."""
 
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -261,6 +262,9 @@ def main():
                 assert market_response.value.status == 200
                 wait_for(lambda: "USDT" in page.locator("[data-spot-usdt]").inner_text())
                 assert "کل:" in page.locator("[data-spot-usdt-meta]").inner_text()
+                assert re.fullmatch(
+                    r"[\d,]+\.\d USDT", page.locator("[data-spot-usdt]").inner_text().strip()
+                )
                 page.locator(f'[data-market-id="{smoke_market.pk}"]').wait_for()
                 with page.expect_response(
                     lambda res: (

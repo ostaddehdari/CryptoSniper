@@ -36,8 +36,7 @@ def eligible_markets(user):
 def watchlist_markets(user):
     """New market lists use Nobitex USDT Spot; historical market IDs are untouched."""
     return eligible_markets(user).exclude(
-        Q(exchange__adapter_code="nobitex")
-        & ~Q(market_type="spot", quote_asset__symbol="USDT")
+        Q(exchange__adapter_code="nobitex") & ~Q(market_type="spot", quote_asset__symbol="USDT")
     )
 
 

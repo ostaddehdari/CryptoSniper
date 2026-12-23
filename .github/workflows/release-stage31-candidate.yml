@@ -7,6 +7,12 @@ on:
       - scripts/build_stage31_release.py
       - scripts/cryptosniper-stage24-rebuild-run.sh
       - backend/apps/marketdata/chart.py
+      - backend/apps/exchanges/**
+      - backend/apps/operations/**
+      - backend/apps/tradeplans/**
+      - backend/static/js/**
+      - backend/templates/**
+      - scripts/smoke.py
   workflow_dispatch:
 permissions:
   contents: write

@@ -180,12 +180,28 @@ def main():
                 page.get_by_role("heading", name="اتصال‌ها و حساب‌های صرافی").wait_for()
                 page.screenshot(path=str(artifacts / "exchanges-empty-desktop.png"), full_page=True)
                 page.get_by_role("link", name="افزودن اولین اتصال").click()
-                page.locator("#id_exchange").select_option(label="شبیه‌ساز CryptoSniper")
-                page.get_by_label("نام این اتصال").fill("حساب تمرین مرورگر")
-                page.get_by_role("button", name="ذخیره و بررسی امن اتصال").click()
-                page.wait_for_url("**/exchanges/*/")
+                page.locator("#id_exchange").wait_for()
+                assert "شبیه‌ساز CryptoSniper" not in page.locator("#id_exchange").inner_text()
+                assert page.locator("#id_label").count() == 0
+                assert page.locator("#id_environment").count() == 0
+                assert page.locator("#id_no_withdrawal_confirmed").count() == 0
+                assert page.locator("#id_api_key").get_attribute("type") == "password"
+                # Preserve the real worker/market/browser smoke via a disposable Paper
+                # fixture. Do not send fake API credentials to an actual exchange.
+                from apps.exchanges.security import set_account_credentials
+                from apps.exchanges.tasks import sync_exchange_account
+
+                account = UserExchangeAccount(
+                    owner=user,
+                    exchange=Exchange.objects.get(code="simulator"),
+                    label="حساب تمرین مرورگر",
+                    environment="paper",
+                )
+                set_account_credentials(account, {})
+                account.save()
+                sync_exchange_account.apply_async(args=[account.pk], queue="maintenance")
+                page.goto(base + f"/exchanges/{account.pk}/")
                 page.get_by_role("heading", name="حساب تمرین مرورگر").wait_for()
-                account = UserExchangeAccount.objects.get(owner=user)
                 wait_for(
                     lambda: UserExchangeAccount.objects.get(pk=account.pk).status == "connected"
                 )

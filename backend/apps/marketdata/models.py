@@ -27,9 +27,10 @@ class WatchlistItem(models.Model):
         "exchanges.ExchangeMarket", on_delete=models.CASCADE, related_name="watchlist_items"
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    position = models.PositiveIntegerField(default=0)
 
     class Meta:
-        ordering = ("created_at", "pk")
+        ordering = ("position", "created_at", "pk")
         constraints = [
             models.UniqueConstraint(
                 fields=("watchlist", "market"), name="market_watchlist_item_unique"

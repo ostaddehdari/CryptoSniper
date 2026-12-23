@@ -220,6 +220,8 @@ urlpatterns = [
     path("watchlist/", watchlist_views.watchlist_page, name="watchlists"),
     path("watchlist/create/", watchlist_views.create_watchlist, name="watchlist-create"),
     path("watchlist/<int:pk>/add/", watchlist_views.add_watchlist_item, name="watchlist-add"),
+    path("watchlist/<int:pk>/rename/", watchlist_views.rename_watchlist, name="watchlist-rename"),
+    path("watchlist/<int:pk>/move/<int:item_id>/", watchlist_views.move_watchlist_item, name="watchlist-move"),
     path(
         "watchlist/<int:pk>/refresh/<int:market_id>/",
         watchlist_views.request_market_refresh,

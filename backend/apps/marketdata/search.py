@@ -33,6 +33,18 @@ def eligible_markets(user):
     )
 
 
+def watchlist_markets(user):
+    """New market lists use Nobitex USDT Spot; historical market IDs are untouched."""
+    return eligible_markets(user).exclude(
+        Q(exchange__adapter_code="nobitex")
+        & ~Q(market_type="spot", quote_asset__symbol="USDT")
+    )
+
+
+def display_symbol(market):
+    return market.base_asset.symbol if market.quote_asset.symbol == "USDT" else market.symbol
+
+
 def market_is_readable(user, market):
     return eligible_markets(user).filter(pk=market.pk).exists()
 
@@ -41,7 +53,7 @@ def search_markets(user, search="", limit=30, *, exchange_id=None):
     term = str(search).strip().upper()
     if not SEARCH_TERM.fullmatch(term):
         return []
-    queryset = eligible_markets(user)
+    queryset = watchlist_markets(user)
     if exchange_id is not None:
         queryset = queryset.filter(exchange_id=exchange_id)
     if term:
@@ -66,6 +78,7 @@ def search_markets(user, search="", limit=30, *, exchange_id=None):
                 "id": market.pk,
                 "quote": quote,
                 "symbol": market.symbol,
+                "display_symbol": display_symbol(market),
                 "exchange": market.exchange.code,
                 "exchange_name": market.exchange.name,
                 "market_type": market.market_type,

@@ -45,8 +45,13 @@ def test_rebuilt_workspace_keeps_cornix_shell_and_clean_header(client, django_us
     assert "stage24-rebuild.js" in body
     assert "stage24-app.css" not in body
     assert "stage24-app.js" not in body
-    assert "USDT / USD" in body
+    assert "USDT / USD" not in body
     assert "USDT / تومان" in body
+    for provider in ("nobitex", "bitunix", "lbank"):
+        for symbol in ("BTC/USDT", "ETH/USDT"):
+            assert f'data-shell-market="{provider}:{symbol}"' in body
+    assert "data-overview-trade-cards" in body
+    assert "data-overview-compact-accounts" in body
     assert 'data-page="inbox"' in body
     assert 'data-page="newtrade"' in body
     assert 'data-page="trades"' in body

@@ -210,6 +210,9 @@
       selectedCapabilities=payload;
       updateEntryNote();
       const balance = payload.spot_usdt;
+      if (polling && fixedLossApplied && (balance?.stale || balance?.free !== fixedLossApplied.free_usdt)) {
+        invalidateFixedLoss("موجودی حساب تغییر کرد؛ Fix Loss را دوباره محاسبه کنید.");
+      }
       output.textContent=balance ? `${money(balance.free, "USDT")} USDT` : "—";
       meta.textContent=balance
         ? `مسدود: ${money(balance.locked, "USDT")} · کل: ${money(balance.total, "USDT")} · ${balance.stale ? "موجودی قدیمی؛ " : ""}${faDate(balance.captured_at)}`
@@ -562,6 +565,7 @@
     qs("[data-newtrade-form] [name=entry_price]").value="";
     qs("[data-newtrade-empty]").hidden=false;qs("[data-newtrade-empty]").textContent="در حال دریافت نمودار بازار…";
     chartRequests.set(canvas,(chartRequests.get(canvas)||0)+1);chartInFlight.delete(canvas);
+    invalidateFixedLoss("بازار تغییر کرد؛ Fix Loss را دوباره محاسبه کنید.");
     state.market = {
       id: Number(button.dataset.marketId),
       symbol: button.dataset.marketSymbol,
@@ -632,6 +636,7 @@
       if (entry && qs('[data-newtrade-form] [name="entry_mode"]')?.value === "market") {
         entry.value = payload.quote?.price && !payload.quote.stale ? payload.quote.price : "";
       } else if (entry && !entry.value && payload.quote?.price && !payload.quote.stale) entry.value = payload.quote.price;
+      syncFixedLoss();
       updateNewTradeDistances();
       drawChart(qs("[data-newtrade-chart]"),payload,qs("[data-newtrade-empty]"));
     } catch (error) {
@@ -680,7 +685,88 @@
     entry.readOnly = isMarket;
     updateEntryNote();
     if (isMarket) { entry.value = ""; loadNewTradeChart(); }
+    syncFixedLoss();
     updateNewTradeDistances();
+  }
+
+  let fixedLossGeneration = 0, fixedLossApplied = null, fixedLossSignature = "";
+  function fixedLossInputs() {
+    const form = qs("[data-newtrade-form]");
+    return {
+      account: form.elements.namedItem("account")?.value || "",
+      market: state.market ? String(state.market.id) : "",
+      entry: form.elements.namedItem("entry_price")?.value || "",
+      stop: form.elements.namedItem("stop_loss")?.value || "",
+      side: form.elements.namedItem("side")?.value || "",
+      entry_mode: form.elements.namedItem("entry_mode")?.value || "",
+      risk_mode: qs("[data-fix-loss-mode]")?.value || "usdt",
+      risk_value: qs("[data-fix-loss-value]")?.value.trim() || "",
+      slippage_percent: qs("[data-fix-loss-slippage]")?.value.trim() || "0",
+    };
+  }
+  function invalidateFixedLoss(message) {
+    fixedLossGeneration++;
+    const capital = qs('[data-newtrade-form] [name="capital"]');
+    if (fixedLossApplied && capital.value === fixedLossApplied.capital) capital.value = "";
+    fixedLossApplied = null;
+    qs("[data-fix-loss-results]").hidden = true;
+    qs("[data-fix-loss-status]").textContent = message;
+    qs("[data-fix-loss-apply]").disabled = false;
+  }
+  function syncFixedLoss() {
+    const data = fixedLossInputs(), signature = JSON.stringify(data);
+    if (signature !== fixedLossSignature) {
+      if (fixedLossSignature) invalidateFixedLoss("ورودی تغییر کرد؛ Fix Loss را دوباره محاسبه کنید.");
+      fixedLossSignature = signature;
+    }
+    const capital = qs('[data-newtrade-form] [name="capital"]');
+    if (fixedLossApplied && capital.value !== fixedLossApplied.capital) {
+      fixedLossApplied = null;
+      qs("[data-fix-loss-results]").hidden = true;
+      qs("[data-fix-loss-status]").textContent = "مبلغ ورود به‌صورت دستی تغییر کرد.";
+    }
+  }
+  async function requestFixedLoss(data) {
+    return api(appPath("/api/v1/manual/fix-loss/"), {method: "POST", body: JSON.stringify(data)});
+  }
+  async function applyFixedLoss() {
+    syncFixedLoss();
+    const data = fixedLossInputs(), signature = JSON.stringify(data);
+    if (!data.account || !data.market || !data.entry || !data.stop || !data.risk_value) {
+      qs("[data-fix-loss-status]").textContent = "حساب، بازار، Entry، SL و حد زیان را کامل کنید.";
+      return;
+    }
+    if (data.entry_mode !== "limit" || data.side !== "long" || !state.market?.symbol.endsWith("/USDT")) {
+      qs("[data-fix-loss-status]").textContent = "Fix Loss فعلاً فقط برای Long Spot USDT با ورود Limit است.";
+      return;
+    }
+    const capitalInput = qs('[data-newtrade-form] [name="capital"]'), beforeCapital = capitalInput.value;
+    const generation = ++fixedLossGeneration, button = qs("[data-fix-loss-apply]");
+    button.disabled = true;
+    qs("[data-fix-loss-status]").textContent = "در حال محاسبه با اطلاعات حساب منتخب…";
+    try {
+      const result = await requestFixedLoss(data);
+      if (generation !== fixedLossGeneration || signature !== JSON.stringify(fixedLossInputs())) return;
+      if (capitalInput.value !== beforeCapital) { invalidateFixedLoss("مبلغ ورود در زمان محاسبه تغییر کرد؛ دوباره محاسبه کنید."); return; }
+      capitalInput.value = result.capital;
+      fixedLossApplied = {...result, signature};
+      const amount = value => money(value, "USDT") + " USDT";
+      qs("[data-fix-loss-capital]").textContent = amount(result.capital);
+      qs("[data-fix-loss-estimate]").textContent = amount(result.estimated_loss);
+      qs("[data-fix-loss-available]").textContent = amount(result.available_usdt);
+      qs("[data-fix-loss-reserved]").textContent = amount(result.reserved_usdt);
+      qs("[data-fix-loss-quantity]").textContent = result.quantity;
+      qs("[data-fix-loss-fees]").textContent = money(result.entry_fee, "USDT") + " / " + amount(result.exit_fee);
+      qs("[data-fix-loss-slip]").textContent = amount(result.slippage_cost);
+      qs("[data-fix-loss-distance]").textContent = n(result.stop_distance_percent) + "%";
+      qs("[data-fix-loss-results]").hidden = false;
+      qs("[data-fix-loss-status]").textContent = "مبلغ ورود اعمال شد؛ قبل از ساخت برنامه قابل تغییر است."
+        + (result.capped_by_available ? " محدود به موجودی قابل تخصیص." : "");
+    } catch (error) {
+      if (generation === fixedLossGeneration) invalidateFixedLoss(error.message);
+    } finally {
+      if (generation === fixedLossGeneration) button.disabled = false;
+    }
   }
 
   let submitBusy=false, previousSubmission=null;
@@ -710,6 +796,16 @@
     const button=form.querySelector('[type="submit"]');button.disabled=true;
     status.textContent = "در حال ساخت برنامه معامله…";
     try {
+      if (fixedLossApplied) {
+        const expected = fixedLossApplied;
+        const fresh = await requestFixedLoss(fixedLossInputs());
+        if (expected !== fixedLossApplied || expected.signature !== JSON.stringify(fixedLossInputs()) ||
+            fresh.capital !== expected.capital || fresh.quantity !== expected.quantity ||
+            fresh.estimated_loss !== expected.estimated_loss) {
+          invalidateFixedLoss("شرایط Fix Loss تغییر کرده است؛ دوباره محاسبه کنید.");
+          throw new Error("شرایط Fix Loss تغییر کرده است؛ دوباره محاسبه کنید.");
+        }
+      }
       const payload = await api(appPath("/api/v1/manual/plans/"), {method:"POST", body:JSON.stringify(body)});
       status.innerHTML = `برنامه #${payload.plan.id} ساخته شد. <a href="${appPath(`/manual/${payload.plan.id}/`)}">مشاهده و تأیید</a>`;
       toast("برنامه معامله ساخته شد.");
@@ -774,6 +870,7 @@
     state.interval = button.dataset.interval; setActive(e.currentTarget, "interval", state.interval); loadNewTradeChart();
   });
   qs("[data-account-select]")?.addEventListener("change", () => {
+    invalidateFixedLoss("حساب تغییر کرد؛ Fix Loss را دوباره محاسبه کنید.");
     state.market = null;
     loadBalance();
     updateEntryNote();
@@ -794,11 +891,19 @@
   });
   qs("[data-newtrade-form]")?.addEventListener("submit", submitTrade);
   qs("[data-newtrade-form]")?.addEventListener("input", () => {
+    syncFixedLoss();
     updateNewTradeDistances();const canvas=qs("[data-newtrade-chart]"),payload=chartPayloads.get(canvas);
     if(payload&&Number(payload.market?.id)===Number(state.market?.id)&&payload.interval===state.interval)
       drawChart(canvas,payload,qs("[data-newtrade-empty]"));
   });
   qs('[data-newtrade-form] [name="entry_mode"]')?.addEventListener("change", updateNewTradeMode);
+  qs("[data-fix-loss-mode]")?.addEventListener("change", () => {
+    const isPercent = qs("[data-fix-loss-mode]").value === "percent";
+    qs("[data-fix-loss-label]").textContent = isPercent ? "درصد زیان از موجودی قابل تخصیص" : "حد زیان USDT";
+    qs("[data-fix-loss-value]").value = "";
+    syncFixedLoss();
+  });
+  qs("[data-fix-loss-apply]")?.addEventListener("click", applyFixedLoss);
   window.addEventListener("hashchange", route);
   window.addEventListener("resize", () => {
     if (state.route === "inbox" && state.selectedSignal) selectSignal(state.selectedSignal);

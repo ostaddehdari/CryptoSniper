@@ -14,6 +14,7 @@ from apps.portfolio import views as portfolio_views
 from apps.reports import views as report_views
 from apps.signals import views as inbox_views
 from apps.tradeplans import context as trade_context
+from apps.tradeplans import fix_loss as trade_fix_loss
 from apps.tradeplans import views as plan_views
 from apps.trading import risk as paper_risk_views
 from apps.trading import views as paper_views
@@ -195,6 +196,7 @@ urlpatterns = [
     path("api/v1/inbox/<int:pk>/action/", inbox_views.api_action, name="api-inbox-action"),
     path("api/v1/inbox/<int:pk>/archive/", inbox_views.api_archive, name="api-inbox-archive"),
     path("api/v1/manual/context/", trade_context.manual_context, name="manual-context"),
+    path("api/v1/manual/fix-loss/", trade_fix_loss.api_fix_loss, name="manual-fix-loss"),
     path("api/v1/manual/plans/", plan_views.api_create, name="api-manual-create"),
     path("api/v1/manual/plans/<int:pk>/", plan_views.api_plan, name="api-manual-detail"),
     path(

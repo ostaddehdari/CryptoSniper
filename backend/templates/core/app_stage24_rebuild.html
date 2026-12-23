@@ -107,6 +107,28 @@
         <div class="s24-form-row"><label>TP1<input name="tp1" inputmode="decimal" dir="ltr" required><output class="s24-distance" data-distance="tp1">فاصله از ورود: —</output></label><label>TP2<input name="tp2" inputmode="decimal" dir="ltr"><output class="s24-distance" data-distance="tp2">فاصله از ورود: —</output></label></div>
         <div class="s24-form-row"><label>TP3<input name="tp3" inputmode="decimal" dir="ltr"><output class="s24-distance" data-distance="tp3">فاصله از ورود: —</output></label><label>TP4<input name="tp4" inputmode="decimal" dir="ltr"><output class="s24-distance" data-distance="tp4">فاصله از ورود: —</output></label></div>
         <div class="s24-form-row"><label>Stop Loss<input name="stop_loss" inputmode="decimal" dir="ltr" required></label></div>
+        <section class="s24-panel s32-fix-loss" data-fix-loss-panel aria-label="Fix Loss">
+          <div class="s24-panel-head"><strong>Fix Loss · مدیریت سرمایه</strong><span class="s24-status">Spot USDT</span></div>
+          <p class="s24-muted">از Entry و SL، مبلغ ورود را با حداکثر زیان انتخابی شما محاسبه می‌کند؛ فقط پیش‌نمایش است.</p>
+          <div class="s24-form-row">
+            <label>روش تعیین زیان<select data-fix-loss-mode><option value="usdt">مبلغ ثابت USDT</option><option value="percent">درصد موجودی قابل تخصیص</option></select></label>
+            <label><span data-fix-loss-label>حد زیان USDT</span><input data-fix-loss-value inputmode="decimal" dir="ltr" placeholder="مبلغ زیان" autocomplete="off"></label>
+          </div>
+          <label>برآورد لغزش خروج (%)<input data-fix-loss-slippage inputmode="decimal" dir="ltr" value="0" autocomplete="off"></label>
+          <button type="button" class="s24-button primary" data-fix-loss-apply>محاسبه Fix Loss و اعمال مبلغ</button>
+          <p class="s24-muted" data-fix-loss-status role="status" aria-live="polite">حساب، بازار Spot USDT، Entry و SL را وارد کنید.</p>
+          <div class="s24-detail-facts" data-fix-loss-results hidden>
+            <div class="s24-fact"><span>سرمایه پیشنهادی</span><strong data-fix-loss-capital dir="ltr">—</strong></div>
+            <div class="s24-fact"><span>زیان برآوردی با هزینه‌ها</span><strong data-fix-loss-estimate dir="ltr">—</strong></div>
+            <div class="s24-fact"><span>مانده پس از رزروها</span><strong data-fix-loss-available dir="ltr">—</strong></div>
+            <div class="s24-fact"><span>حجم محاسبه‌شده</span><strong data-fix-loss-quantity dir="ltr">—</strong></div>
+            <div class="s24-fact"><span>کارمزد ورود / خروج</span><strong data-fix-loss-fees dir="ltr">—</strong></div>
+            <div class="s24-fact"><span>هزینه لغزش برآوردی</span><strong data-fix-loss-slip dir="ltr">—</strong></div>
+            <div class="s24-fact"><span>فاصله تا SL</span><strong data-fix-loss-distance dir="ltr">—</strong></div>
+            <div class="s24-fact"><span>مبلغ رزروشده</span><strong data-fix-loss-reserved dir="ltr">—</strong></div>
+          </div>
+          <small class="s24-muted">کارمزدها برآوردی‌اند؛ اجرای SL و زیان نهایی تضمین‌شده نیستند.</small>
+        </section>
         <div class="s24-form-row"><label class="s24-check"><input name="trailing_sl" type="checkbox" checked>Trailing SL</label><label class="s24-check"><input name="percentage_trailing" type="checkbox" checked>Trailing TP</label></div>
         <div class="s24-form-row"><label>شروع Trailing<select name="trailing_trigger"><option value="tp1">TP1</option><option value="tp2">TP2</option><option value="tp3">TP3</option><option value="tp4">TP4</option></select></label><label>فاصله Trailing %<input name="trailing_distance" type="number" min="1" max="99" step="1" value="1"></label></div>
         <input type="hidden" name="source" value="manual"><input type="hidden" name="leverage" value="1">

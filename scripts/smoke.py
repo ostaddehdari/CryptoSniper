@@ -293,7 +293,31 @@ def main():
                 page.locator('[data-newtrade-form] [name="entry_price"]').fill("65000")
                 page.locator('[data-newtrade-form] [name="tp1"]').fill("70000")
                 page.locator('[data-newtrade-form] [name="stop_loss"]').fill("60000")
-                page.locator('[data-newtrade-form] [name="capital"]').fill("50")
+                page.locator("[data-fix-loss-value]").fill("4")
+                with page.expect_response(
+                    lambda res: "/api/v1/manual/fix-loss/" in res.url
+                    and res.request.method == "POST"
+                ) as fix_response:
+                    page.locator("[data-fix-loss-apply]").click()
+                assert fix_response.value.status == 200, fix_response.value.text()
+                calculated = fix_response.value.json()
+                assert Decimal(calculated["estimated_loss"]) <= Decimal("4")
+                page.locator("[data-fix-loss-results]").wait_for()
+                assert (
+                    page.locator('[data-newtrade-form] [name="capital"]').input_value()
+                    == calculated["capital"]
+                )
+                assert re.fullmatch(
+                    r"[\d,]+\.\d USDT", page.locator("[data-fix-loss-capital]").inner_text().strip()
+                )
+                page.locator('[data-newtrade-form] [name="stop_loss"]').fill("59000")
+                assert page.locator('[data-newtrade-form] [name="capital"]').input_value() == ""
+                page.locator('[data-newtrade-form] [name="stop_loss"]').fill("60000")
+                page.locator("[data-fix-loss-apply]").click()
+                page.locator("[data-fix-loss-results]").wait_for()
+                print(
+                    "PASS Fix Loss unified New Trade: exact capital, one-decimal USDT, invalidation"
+                )
                 drafts_before = TradePlan.objects.filter(owner=user).count()
                 with page.expect_response(
                     lambda res: "/api/v1/manual/plans/" in res.url and res.request.method == "POST"

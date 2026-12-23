@@ -1,12 +1,13 @@
 """Deterministic Decimal-only manual trade preview; never sends exchange orders."""
 
 from datetime import timedelta
-from decimal import ROUND_DOWN, Decimal
+from decimal import Decimal
 
+from apps.exchanges.models import BalanceSnapshot
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
-from apps.exchanges.models import BalanceSnapshot
+from .fixed_loss_math import quantity_for_capital
 
 ZERO = Decimal("0")
 HUNDRED = Decimal("100")
@@ -101,14 +102,13 @@ def build_preview(data, now=None):
     fee_rate = market.taker_fee
     # capital is collateral/cash to allocate including estimated entry fee.
     # Spot: notional+fee <=capital. Margin: notional/leverage+fee <=capital.
-    effective_notional = capital / (Decimal("1") / leverage + fee_rate)
     # Mainnet Market quantity is calculated against the adverse reference band,
     # not against the display-only last price. Paper and Limit semantics unchanged.
     live_market = entry_mode == "market" and account.environment == "live"
     reserve_factor = Decimal("1.01") if live_market else Decimal("1")
-    raw_quantity = effective_notional / (entry * reserve_factor)
-    quantity = (raw_quantity / market.amount_step).to_integral_value(rounding=ROUND_DOWN)
-    quantity *= market.amount_step
+    quantity = quantity_for_capital(
+        capital, entry, fee_rate, leverage, market.amount_step, reserve_factor
+    )
     if quantity <= ZERO or (market.min_amount and quantity < market.min_amount):
         raise ValidationError("سرمایه با حداقل حجم سفارش یا Lot Step سازگار نیست.")
     if market.max_amount and quantity > market.max_amount:

@@ -13,8 +13,12 @@ def test_watchlist_rename_move_remove_preserves_market(client, django_user_model
     user = django_user_model.objects.create_user(username="s32-watch-owner")
     other = django_user_model.objects.create_user(username="s32-watch-other")
     account = simulator_account(user)
-    btc = ExchangeMarket.objects.get(exchange=account.exchange, symbol="BTC/USDT", market_type="spot")
-    eth = ExchangeMarket.objects.get(exchange=account.exchange, symbol="ETH/USDT", market_type="spot")
+    btc = ExchangeMarket.objects.get(
+        exchange=account.exchange, symbol="BTC/USDT", market_type="spot"
+    )
+    eth = ExchangeMarket.objects.get(
+        exchange=account.exchange, symbol="ETH/USDT", market_type="spot"
+    )
     watch = Watchlist.objects.create(owner=user, name="قدیم")
     client.force_login(user)
     for market in (btc, eth):
@@ -22,24 +26,24 @@ def test_watchlist_rename_move_remove_preserves_market(client, django_user_model
         assert response.status_code == 302
     assert watch.items.count() == 2
     entry = watch.items.get(market=eth)
-    assert client.post(
-        reverse("watchlist-rename", args=[watch.pk]), {"name": "جدید"}
-    ).status_code == 302
+    response = client.post(reverse("watchlist-rename", args=[watch.pk]), {"name": "جدید"})
+    assert response.status_code == 302
     watch.refresh_from_db()
     assert watch.name == "جدید"
-    assert client.post(
+    response = client.post(
         reverse("watchlist-move", args=[watch.pk, entry.pk]), {"direction": "up"}
-    ).status_code == 302
+    )
+    assert response.status_code == 302
     rows = client.get(reverse("api-watchlist", args=[watch.pk])).json()["items"]
     assert [row["symbol"] for row in rows] == ["ETH/USDT", "BTC/USDT"]
     assert rows[0]["display_symbol"] == "ETH"
     client.force_login(other)
-    assert client.post(
-        reverse("watchlist-rename", args=[watch.pk]), {"name": "نادرست"}
-    ).status_code == 404
-    assert client.post(
+    response = client.post(reverse("watchlist-rename", args=[watch.pk]), {"name": "نادرست"})
+    assert response.status_code == 404
+    response = client.post(
         reverse("watchlist-move", args=[watch.pk, entry.pk]), {"direction": "down"}
-    ).status_code == 404
+    )
+    assert response.status_code == 404
     client.force_login(user)
     assert client.post(reverse("watchlist-remove", args=[watch.pk, entry.pk])).status_code == 302
     assert not WatchlistItem.objects.filter(pk=entry.pk).exists()

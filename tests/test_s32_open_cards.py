@@ -1,13 +1,12 @@
 from decimal import Decimal
 
 import pytest
+from apps.marketdata.feeds import _key
+from apps.trading.models import Position, Trade, TradeTarget
 from django.core.cache import cache
 from django.urls import reverse
 from django.utils import timezone
-
-from apps.marketdata.feeds import _key
-from apps.trading.models import Position, Trade, TradeTarget
-from tests.test_s29_live_guards import _pending_live_order
+from test_s29_live_guards import _pending_live_order
 
 
 @pytest.mark.django_db
@@ -29,8 +28,11 @@ def test_open_cards_owner_and_honest_position(client, django_user_model):
         account=account, trade=trade, quantity=Decimal("2"), average_entry=Decimal("100")
     )
     TradeTarget.objects.create(
-        trade=trade, position=4, price=Decimal("130"),
-        share_percent=Decimal("100"), allocated_quantity=Decimal("2"),
+        trade=trade,
+        position=4,
+        price=Decimal("130"),
+        share_percent=Decimal("100"),
+        allocated_quantity=Decimal("2"),
     )
     cache.set(
         _key(order.market_id),

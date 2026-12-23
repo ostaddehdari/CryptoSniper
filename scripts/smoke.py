@@ -238,10 +238,14 @@ def main():
 
                 def ticker_fixture(route):
                     ticker_times.append(time.monotonic())
-                    route.fulfill(json={
-                        "markets": {"nobitex": {"BTC/USDT": {"price": "65000", "stale": False}}},
-                        "toman": {"price": "90000", "stale": False},
-                    })
+                    route.fulfill(
+                        json={
+                            "markets": {
+                                "nobitex": {"BTC/USDT": {"price": "65000", "stale": False}}
+                            },
+                            "toman": {"price": "90000", "stale": False},
+                        }
+                    )
 
                 page.route("**/api/v1/markets/header-ticker/?layout=exchanges", ticker_fixture)
                 page.goto(base + "/app/#/newtrade")
@@ -274,6 +278,8 @@ def main():
                 deadline = time.monotonic() + 8
                 while len(ticker_times) < 3 and time.monotonic() < deadline:
                     page.wait_for_timeout(100)
+                bitcoin_price = page.locator('[data-shell-market="nobitex:BTC/USDT"]')
+                assert "65,000" in bitcoin_price.inner_text()
                 assert len(ticker_times) >= 3, ticker_times
                 gaps = [b - a for a, b in zip(ticker_times, ticker_times[1:], strict=False)]
                 assert all(1.5 < gap < 3.2 for gap in gaps), gaps

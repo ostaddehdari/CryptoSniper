@@ -1,5 +1,6 @@
 """Read-only, owner-scoped open trade cards; no fabricated holdings or prices."""
 
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.http import JsonResponse
@@ -70,13 +71,23 @@ def _decorate(row, market, position_entry=None, quantity=None):
             pnl = (entry - price) * amount
             if stop:
                 distance = (stop - price) / price * 100
+    fee = None
+    if (
+        pnl is not None
+        and market.synced_at
+        and timedelta(seconds=0) <= timezone.now() - market.synced_at <= timedelta(minutes=15)
+        and market.taker_fee is not None
+        and 0 <= market.taker_fee < 1
+    ):
+        fee = price * amount * market.taker_fee
     row.update(
         {
             "unit": market.quote_asset.symbol if market else None,
             "quote": quote,
             "position_entry": str(entry) if entry else None,
             "gross_pnl": str(pnl) if pnl is not None else None,
-            "fee_status": "unknown",
+            "fee_status": "estimated_exit" if fee is not None else "unknown",
+            "estimated_exit_fee": str(fee) if fee is not None else None,
             "stop_distance_percent": str(distance) if distance is not None else None,
             "sparkline": _sparkline(market) if market else None,
         }
@@ -92,8 +103,11 @@ def _cards(owner):
             state__in=("queued", "submitting", "partially_filled", "open", "uncertain"),
         )
         .select_related(
-            "account__exchange", "market__exchange", "market__quote_asset",
-            "position", "protection",
+            "account__exchange",
+            "market__exchange",
+            "market__quote_asset",
+            "position",
+            "protection",
         )
         .prefetch_related("targets")
         .order_by("-updated_at")[:LIMIT]
@@ -114,10 +128,11 @@ def _cards(owner):
             kind__in=("order", "fill", "history"),
         )
         .select_related(
-            "account__exchange", "management_policy__market__exchange",
+            "account__exchange",
+            "management_policy__market__exchange",
             "management_policy__market__quote_asset",
         )
-        .order_by("-observed_at")[:LIMIT * 2]
+        .order_by("-observed_at")[: LIMIT * 2]
     )
     rows = []
     for trade in paper:
@@ -139,7 +154,8 @@ def _cards(owner):
                 row["trailing"] = "configured"
         rows.append(
             _decorate(
-                row, trade.market,
+                row,
+                trade.market,
                 position.average_entry if position else None,
                 position.quantity if position else None,
             )
@@ -149,21 +165,25 @@ def _cards(owner):
         rows.append(_decorate(_live_row(order), order.market))
     receipts = {
         (row["account_id"], row["symbol"], row["provider_id"])
-        for row in rows if row["kind"] == "live" and row["provider_id"]
+        for row in rows
+        if row["kind"] == "live" and row["provider_id"]
     }
     for item in external:
         row = _external_row(item)
         if not row["open"]:
             continue
-        provider_id = item.payload.get("order_id") or item.payload.get("orderId")
-        if row["category"] == "open_order" and (
-            row["account_id"], row["symbol"], str(provider_id or item.external_id)
-        ) in receipts:
+        payload = item.payload if isinstance(item.payload, dict) else {}
+        provider_id = payload.get("order_id") or payload.get("orderId")
+        receipt = (row["account_id"], row["symbol"], str(provider_id or item.external_id))
+        if row["category"] == "open_order" and receipt in receipts:
             continue
         policy = getattr(item, "management_policy", None)
-        market = policy.market if policy else (
-            ExchangeMarket.objects.filter(pk=row["market_id"])
-            .select_related("exchange", "quote_asset").first()
+        market = (
+            policy.market
+            if policy
+            else ExchangeMarket.objects.filter(pk=row["market_id"])
+            .select_related("exchange", "quote_asset")
+            .first()
         )
         if policy:
             row["entry"] = str(policy.entry_price)
@@ -176,12 +196,16 @@ def _cards(owner):
                 if value is not None
             ]
             row["protection"] = "سیاست داخلی؛ اجرای صرافی تأیید نشده"
-            row["trailing"] = "active" if policy.trailing_active else (
-                "configured" if policy.trailing_enabled else "off"
-            )
+            row["trailing"] = "off"
+            if policy.trailing_active:
+                row["trailing"] = "active"
+            elif policy.trailing_enabled:
+                row["trailing"] = "configured"
         rows.append(
             _decorate(
-                row, market, policy.entry_price if policy else None,
+                row,
+                market,
+                policy.entry_price if policy else None,
                 policy.remaining_amount if policy else None,
             )
         )

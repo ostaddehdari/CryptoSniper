@@ -127,7 +127,8 @@ def test_stage33_spot_directory_search_and_owner_scope(client, django_user_model
     assert b"<canvas" not in page.content
     client.force_login(other)
     page = client.get(reverse("watchlists"), {"q": "Bitcoin Example"})
-    assert b"Bitcoin Example" not in page.content
+    assert page.context["search_results"] == []
+    assert f'data-market-id="{market.pk}"'.encode() not in page.content
 
 
 @pytest.mark.django_db

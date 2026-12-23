@@ -64,6 +64,8 @@
   renderRoute();
   const previousPrices = new Map();
   let inFlight = false;
+  let controller = null;
+  let timer = null;
   let lastFetch = 0;
 
   const fmt = (value) => {
@@ -82,15 +84,19 @@
     }
     if (document.hidden || inFlight || (!force && now - lastFetch < 1750)) return;
     inFlight = true;
+    const request = new AbortController();
+    controller = request;
     lastFetch = now;
     try {
       const response = await fetch(path("/api/v1/markets/header-ticker/?layout=exchanges"), {
         credentials: "same-origin",
         cache: "no-store",
-        headers: { Accept: "application/json" }
+        headers: { Accept: "application/json" },
+        signal: request.signal
       });
       if (!response.ok) throw new Error("ticker unavailable");
       const payload = await response.json();
+      if (request.signal.aborted || document.hidden) return;
       const paint = (el, row, delta) => {
         const has = row?.price !== null && row?.price !== undefined;
         const identity = el.dataset.shellMarket || "toman";
@@ -130,6 +136,7 @@
       if (toman) paint(toman, payload.toman, null);
       if (status) status.textContent = payload.unavailable ? "قیمت ناقص" : payload.stale ? "داده قدیمی" : "قیمت عمومی";
     } catch (_) {
+      if (request.signal.aborted) return;
       // Shell remains usable if public price references are temporarily unavailable.
       if (status) status.textContent = "قیمت در دسترس نیست";
       previousPrices.clear();
@@ -141,13 +148,26 @@
       });
       document.querySelectorAll("[data-shell-change]").forEach(el => { el.textContent = ""; });
     } finally {
+      controller = null;
       inFlight = false;
     }
   }
 
-  refreshTicker(true);
-  setInterval(() => refreshTicker(false), 2000);
+  const stopTicker = () => {
+    clearInterval(timer);
+    timer = null;
+    controller?.abort();
+  };
+  const startTicker = () => {
+    if (document.hidden || timer !== null) return;
+    void refreshTicker(true);
+    timer = setInterval(() => refreshTicker(false), 2000);
+  };
+  startTicker();
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) refreshTicker(true);
+    if (document.hidden) stopTicker();
+    else startTicker();
   });
+  window.addEventListener("pagehide", stopTicker);
+  window.addEventListener("pageshow", startTicker);
 })();

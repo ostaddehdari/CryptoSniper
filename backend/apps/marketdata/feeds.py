@@ -51,6 +51,7 @@ def get_quote(market, now=None):
     if not item:
         return None
     try:
+        _positive_decimal(item["price"])
         seen = datetime.fromisoformat(item["observed_at"])
         age = (now - seen).total_seconds()
     except (ValueError, TypeError, KeyError):
@@ -93,6 +94,19 @@ def refresh_quote(market):
         asks = _depth(book.get("asks", []))
         if bids and asks and Decimal(bids[0][0]) > Decimal(asks[0][0]):
             raise ValueError("Crossed book")
+        change = None
+        previous = get_quote(market)
+        if previous and previous.get("source") == adapter_code:
+            previous_time = datetime.fromisoformat(previous["observed_at"])
+            if previous_time > ticker.observed_at:
+                return {"status": "unavailable", "market_id": market.pk}
+            if previous_time < ticker.observed_at:
+                previous_price = _positive_decimal(previous["price"])
+                change = str((price - previous_price) / previous_price * Decimal("100"))
+            else:
+                if _positive_decimal(previous["price"]) != price:
+                    return {"status": "unavailable", "market_id": market.pk}
+                change = previous.get("change_percent")
         payload = {
             "market_id": market.pk,
             "exchange": market.exchange.code,
@@ -105,6 +119,8 @@ def refresh_quote(market):
             "asks": asks,
             "observed_at": ticker.observed_at.isoformat(),
             "source": adapter_code,
+            "change_percent": change,
+            "change_basis": "previous_observation",
         }
         cache.set(_key(market.pk), payload, timeout=CACHE_SECONDS)
         return {"status": "ok", "market_id": market.pk, "data": get_quote(market)}

@@ -265,3 +265,6 @@ button.s32-account-row[aria-pressed="true"]{outline:2px solid var(--s24-accent);
 .s24-chart-wrap canvas{cursor:crosshair}
 button.s32-account-row{direction:ltr}
 button.s32-account-row>span{direction:rtl;text-align:right}
+
+/* S33-W10: independent, bounded market lists, including narrow viewports. */
+.s24-market-directory{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}.s24-market-directory>.s24-panel{min-width:0}.s24-market-directory .s24-table-scroll{max-width:100%;overflow-x:auto}.s24-market-directory .s24-table small{display:block}.s33-market-sort{margin:12px 0}.s24-market-directory .quote-status{white-space:normal}.s24-market-directory .quote-price{font-variant-numeric:tabular-nums}

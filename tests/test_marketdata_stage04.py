@@ -101,3 +101,42 @@ def test_refresh_task_guard_and_missing_market(client, django_user_model, monkey
     assert client.post(url).status_code == 302
     assert len(queued) == 1
     assert queued[0]["queue"] == "market_data"
+
+
+@pytest.mark.django_db
+def test_stage33_spot_directory_search_and_owner_scope(client, django_user_model):
+    owner = django_user_model.objects.create_user(username="directory-owner")
+    other = django_user_model.objects.create_user(username="directory-other")
+    account = simulator_account(owner)
+    market = ExchangeMarket.objects.get(
+        exchange=account.exchange, symbol="BTC/USDT", market_type="spot"
+    )
+    market.base_asset.name = "Bitcoin Example"
+    market.base_asset.save(update_fields=["name"])
+    results = search_markets(owner, "Bitcoin Example", spot_only=True)
+    assert any(item["id"] == market.pk for item in results)
+    assert all(item["market_type"] == "spot" for item in results)
+    assert search_markets(other, "Bitcoin Example", spot_only=True) == []
+    assert search_markets(owner, "Bitcoin<script>", spot_only=True) == []
+    client.force_login(owner)
+    page = client.get(reverse("watchlists"), {"q": "Bitcoin Example"})
+    assert page.status_code == 200
+    assert b'id="market-directory"' in page.content
+    assert b"Bitcoin Example" in page.content
+    assert b"data-market-sort" in page.content
+    assert b"<canvas" not in page.content
+    client.force_login(other)
+    page = client.get(reverse("watchlists"), {"q": "Bitcoin Example"})
+    assert b"Bitcoin Example" not in page.content
+
+
+@pytest.mark.django_db
+def test_stage33_invalid_cached_price_is_not_displayed(django_user_model):
+    user = django_user_model.objects.create_user(username="invalid-directory-price")
+    account = simulator_account(user)
+    market = ExchangeMarket.objects.get(
+        exchange=account.exchange, symbol="BTC/USDT", market_type="spot"
+    )
+    for price in ("-1", "0", "NaN", "Infinity"):
+        cache.set(_key(market.pk), {"price": price, "observed_at": timezone.now().isoformat()}, 90)
+        assert get_quote(market) is None

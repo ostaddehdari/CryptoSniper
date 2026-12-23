@@ -33,7 +33,7 @@ def watchlist_page(request):
         lists = [Watchlist.objects.create(owner=request.user, name="منتخب من")]
     active = next((item for item in lists if str(item.pk) == request.GET.get("list")), lists[0])
     # Entries tied to disconnected accounts remain in the DB, but never leak prices.
-    allowed = watchlist_markets(request.user)
+    allowed = watchlist_markets(request.user).filter(market_type=ExchangeMarket.MarketType.SPOT)
     entries = list(
         WatchlistItem.objects.filter(watchlist=active, market__in=allowed).select_related(
             "market", "market__exchange", "market__base_asset", "market__quote_asset"
@@ -55,7 +55,9 @@ def watchlist_page(request):
             "watchlists": lists,
             "active": active,
             "entries": entries,
-            "search_results": search_markets(request.user, request.GET.get("q", ""), 20),
+            "search_results": search_markets(
+                request.user, request.GET.get("q", ""), 20, spot_only=True
+            ),
         },
     )
 
@@ -85,7 +87,8 @@ def add_watchlist_item(request, pk):
         messages.error(request, "بازار انتخاب‌شده معتبر نیست.")
         return redirect("watchlists")
     market = get_object_or_404(ExchangeMarket, pk=market_id)
-    if not watchlist_markets(request.user).filter(pk=market.pk).exists():
+    allowed = watchlist_markets(request.user).filter(market_type=ExchangeMarket.MarketType.SPOT)
+    if not allowed.filter(pk=market.pk).exists():
         messages.error(request, "بازار باید متعلق به حساب خواندنی و فهرست مجاز باشد.")
         return redirect("watchlists")
     with transaction.atomic():

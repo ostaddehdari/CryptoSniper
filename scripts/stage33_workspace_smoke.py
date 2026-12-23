@@ -14,6 +14,9 @@ sys.path.insert(0, str(ROOT / "backend"))
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.test")
 django.setup()
 
+from apps.exchanges.models import Exchange, UserExchangeAccount  # noqa: E402
+from apps.exchanges.security import set_account_credentials  # noqa: E402
+from apps.exchanges.services import sync_exchange_account  # noqa: E402
 from django.conf import settings  # noqa: E402
 from django.contrib.auth import get_user_model  # noqa: E402
 from django.contrib.staticfiles import finders  # noqa: E402
@@ -26,6 +29,17 @@ def run():
     client = Client()
     client.force_login(user)
     rendered = client.get(reverse("app-shell")).content.decode()
+    exchange = Exchange.objects.get(code="simulator")
+    account, _ = UserExchangeAccount.objects.get_or_create(
+        owner=user,
+        exchange=exchange,
+        label="Stage33 directory fixture",
+        defaults={"environment": "paper"},
+    )
+    set_account_credentials(account, {})
+    account.save()
+    sync_exchange_account(account)
+    directory_html = client.get(reverse("watchlists")).content.decode()
     calls = 0
     fx = {"failure": False, "rise": False}
 
@@ -40,6 +54,27 @@ def run():
             path = urlsplit(route.request.url).path
             if path.endswith("/app/"):
                 return route.fulfill(content_type="text/html", body=rendered)
+            if path.endswith("/watchlist/"):
+                return route.fulfill(content_type="text/html", body=directory_html)
+            if path.endswith("/markets/quotes/"):
+                ids = parse_qs(urlsplit(route.request.url).query).get("market", [])
+                return route.fulfill(
+                    json={
+                        "markets": [
+                            {
+                                "market_id": int(item),
+                                "quote": {
+                                    "price": item,
+                                    "source": "simulator",
+                                    "stale": False,
+                                    "change_percent": item,
+                                    "change_basis": "previous_observation",
+                                },
+                            }
+                            for item in ids
+                        ]
+                    }
+                )
             if "/static/" in path:
                 rel = path.split("/static/", 1)[1]
                 file = Path(settings.STATIC_ROOT) / rel
@@ -357,6 +392,25 @@ def run():
         )
         assert page.locator("[data-shell-market].s32-quote-stale").count() == 6
         assert calls >= 3
+        page.goto("http://stage33.test/watchlist/")
+        directory = page.locator("#market-directory")
+        assert directory.locator("tr[data-market-id]").count() >= 2
+        page.wait_for_function(
+            """() => Boolean(document.querySelector("#market-directory tr[data-market-id]")
+                ?.dataset.sortPrice)"""
+        )
+        assert "simulator" in directory.locator(".quote-status").first.inner_text()
+        selector = page.locator("[data-market-sort]")
+        selector.focus()
+        selector.press("End")
+        assert selector.input_value() == "change"
+        values = directory.locator("tr[data-market-id]").evaluate_all(
+            "rows => rows.map(row => Number(row.dataset.sortChange))"
+        )
+        assert values == sorted(values, reverse=True)
+        for width in (375, 768, 1440):
+            page.set_viewport_size({"width": width, "height": 900})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
         browser.close()
     print("PASS S33 workspace contrast, navigation, mobile, ticker, and capital display")
 

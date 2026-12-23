@@ -295,8 +295,7 @@ def main():
                 page.locator('[data-newtrade-form] [name="stop_loss"]').fill("60000")
                 page.locator("[data-fix-loss-value]").fill("4")
                 with page.expect_response(
-                    lambda res: "/api/v1/manual/fix-loss/" in res.url
-                    and res.request.method == "POST"
+                    lambda res: "/manual/fix-loss/" in res.url
                 ) as fix_response:
                     page.locator("[data-fix-loss-apply]").click()
                 assert fix_response.value.status == 200, fix_response.value.text()

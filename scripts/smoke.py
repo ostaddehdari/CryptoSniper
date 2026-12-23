@@ -560,7 +560,7 @@ def main():
                 page.screenshot(path=str(artifacts / "manual-form-mobile.png"), full_page=True)
                 page.set_viewport_size({"width": 1440, "height": 1000})
                 page.goto(base + "/watchlist/")
-                page.get_by_role("heading", name="دیده‌بان بازار").wait_for()
+                page.get_by_role("heading", name="بازارها", exact=True).wait_for()
                 page.get_by_role("button", name="＋").first.click()
                 page.wait_for_url("**/watchlist/?list=*")
                 page.get_by_role("button", name="BTC", exact=True).first.wait_for()
@@ -595,7 +595,7 @@ def main():
                 assert page.evaluate("document.activeElement.matches(':focus-visible')")
                 page.goto(base + "/watchlist/")
                 page.get_by_role("button", name="بروزرسانی").click()
-                page.get_by_role("heading", name="دیده‌بان بازار").wait_for()
+                page.get_by_role("heading", name="بازارها", exact=True).wait_for()
                 for width in (320, 390, 768):
                     page.set_viewport_size({"width": width, "height": 844})
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (

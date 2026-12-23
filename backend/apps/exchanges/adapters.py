@@ -114,6 +114,7 @@ class Ticker:
     symbol: str
     price: Decimal
     observed_at: datetime
+    provider_timestamp_verified: bool = False
 
 
 @dataclass(frozen=True)

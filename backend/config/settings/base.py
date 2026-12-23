@@ -228,6 +228,11 @@ CELERY_BEAT_SCHEDULE["paper-feed-staleness"] = {
     "schedule": 30.0,
     "options": {"queue": "trailing", "expires": 25},
 }
+CELERY_BEAT_SCHEDULE["public-header-markets"] = {
+    "task": "marketdata.refresh_header_markets",
+    "schedule": 5.0,
+    "options": {"queue": "market_data", "expires": 4},
+}
 CELERY_BEAT_SCHEDULE["market-display-refresh"] = {
     "task": "marketdata.refresh_watchlists",
     "schedule": 30.0,

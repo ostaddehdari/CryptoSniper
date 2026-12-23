@@ -195,6 +195,7 @@ class NobitexAdapter(SpotAdapterBase):
             symbol.upper(),
             decimal(payload["lastTradePrice"]),
             observed_at(payload.get("lastUpdate")),
+            provider_timestamp_verified=payload.get("lastUpdate") not in (None, ""),
         )
 
     def fetch_orderbook(self, symbol):

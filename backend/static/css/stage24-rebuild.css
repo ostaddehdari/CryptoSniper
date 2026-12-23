@@ -129,3 +129,13 @@
   .s24-table-scroll{max-width:100%}
   .s24-actions .s24-button{justify-content:center}
 }
+
+/* Independent exchange ticker cards — bounded wrapping on narrow screens. */
+.s24-topbar:has(.s32-provider-ticker){height:auto;min-height:78px;padding-block:10px;gap:10px}
+.s24-topbar-right:has(.s32-provider-ticker),.s24-tickers:has(.s32-provider-ticker){flex-wrap:wrap;min-width:0}
+.s32-provider-ticker{min-width:126px;display:grid;gap:3px}
+.s32-provider-ticker>span{color:#52637b;font-size:10px}
+.s32-provider-ticker>div{display:flex;gap:5px;align-items:center;justify-content:space-between}
+.s32-provider-ticker small{font-size:10px;min-width:34px;text-align:end}
+.s32-up{color:#138045}.s32-down{color:#c43443}.s32-quote-stale{color:#8994a6!important;text-decoration:underline dotted}
+@media(max-width:760px){.s24-tickers:has(.s32-provider-ticker){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}.s32-provider-ticker,.s24-ticker{min-width:0}.s24-topbar-right:has(.s32-provider-ticker){width:100%;justify-content:space-between}}

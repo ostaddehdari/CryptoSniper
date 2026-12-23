@@ -206,7 +206,7 @@ def main():
                     lambda: UserExchangeAccount.objects.get(pk=account.pk).status == "connected"
                 )
                 page.reload()
-                page.get_by_text("BTC/USDT", exact=True).first.wait_for()
+                page.get_by_role("button", name="BTC", exact=True).first.wait_for()
                 page.screenshot(path=str(artifacts / "exchange-detail-desktop.png"), full_page=True)
 
                 # Unified Cornix workspace must execute the real account -> market ->
@@ -238,9 +238,12 @@ def main():
 
                 def ticker_fixture(route):
                     ticker_times.append(time.monotonic())
-                    route.fulfill(json={"usdt_usd": "1.00", "usdt_toman": "90000"})
+                    route.fulfill(json={
+                        "markets": {"nobitex": {"BTC/USDT": {"price": "65000", "stale": False}}},
+                        "toman": {"price": "90000", "stale": False},
+                    })
 
-                page.route("**/api/v1/markets/header-ticker/", ticker_fixture)
+                page.route("**/api/v1/markets/header-ticker/?layout=exchanges", ticker_fixture)
                 page.goto(base + "/app/#/newtrade")
                 page.locator("[data-cs24-root]").wait_for()
                 page.get_by_role("heading", name="معامله جدید").wait_for()
@@ -274,7 +277,7 @@ def main():
                 assert len(ticker_times) >= 3, ticker_times
                 gaps = [b - a for a, b in zip(ticker_times, ticker_times[1:], strict=False)]
                 assert all(1.5 < gap < 3.2 for gap in gaps), gaps
-                page.unroute("**/api/v1/markets/header-ticker/", ticker_fixture)
+                page.unroute("**/api/v1/markets/header-ticker/?layout=exchanges", ticker_fixture)
                 print("PASS W07 single two-second header ticker and incremental candle request")
                 page.locator('[data-newtrade-form] [name="entry_price"]').fill("65000")
                 page.locator('[data-newtrade-form] [name="tp1"]').fill("70000")

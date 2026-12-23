@@ -11,6 +11,8 @@ from django.utils.dateparse import parse_datetime
 from .adapters import (
     InvalidProviderResponse,
     Market,
+    Order,
+    OrderStatus,
     PermissionReport,
     Ticker,
     UnsupportedOperationError,
@@ -340,47 +342,111 @@ class BitunixAdapter(SpotAdapterBase):
             "fee_asset": str(row["feeCoin"]).upper() if row.get("feeCoin") else None,
         }
 
-    def _bitunix_order(self, item, fallback=None):
-        fallback = fallback or {}
-        if str(item.get("type", item.get("orderType", "1"))) == "2":
-            # Generic Order.amount is a requested BASE amount. Do not pretend the
-            # provider's ambiguous market volume can populate it.
+    @staticmethod
+    def _limit_identity(row):
+        if not isinstance(row, dict):
+            raise InvalidProviderResponse("bitunix_limit_row_invalid")
+        if str(row.get("type", row.get("orderType"))) == "2":
             raise UnsupportedOperationError("bitunix_market_detail_requires_explicit_units")
-        return self._order(
-            {
-                "orderId": item.get("orderId", ""),
-                "clientOrderId": fallback.get("client_order_id", ""),
-                "symbol": item.get("symbol", provider_symbol(fallback.get("symbol", ""))),
-                "side": "buy" if str(item.get("side", "2")) == "2" else "sell",
-                "type": "market"
-                if str(item.get("type", item.get("orderType", "1"))) == "2"
-                else "limit",
-                "quantity": item.get("volume", fallback.get("amount")),
-                "price": item.get("price", fallback.get("price")),
-                "executedQty": item.get("dealVolume", 0),
-                "avgPrice": item.get("avgPrice"),
-                "status": item.get("status", "1"),
-                "time": item.get("ctime"),
-            },
-            fallback,
+        if (
+            not isinstance(row.get("orderId"), (str, int))
+            or not str(row["orderId"]).strip()
+            or len(str(row["orderId"])) > 120
+            or str(row.get("type", row.get("orderType"))) != "1"
+            or ("type" in row and "orderType" in row and str(row["type"]) != str(row["orderType"]))
+            or str(row.get("side")) not in {"1", "2"}
+            or not row.get("symbol")
+        ):
+            raise InvalidProviderResponse("bitunix_limit_identity_invalid")
+        symbol = canonical_symbol(row["symbol"], row.get("base"), row.get("quote"))
+        if provider_symbol(symbol) != provider_symbol(row["symbol"]):
+            raise InvalidProviderResponse("bitunix_limit_symbol_mismatch")
+        return str(row["orderId"]), symbol, "buy" if str(row["side"]) == "2" else "sell"
+
+    def _bitunix_order(self, item):
+        order_id, symbol, side = self._limit_identity(item)
+        # The provider's detail table repeats "volume" for base and quote.
+        # Cross-check the documented base fill/remainder before using it.
+        filled = decimal(item.get("dealVolume"), allow_zero=True)
+        remaining = decimal(item.get("leftVolume"), allow_zero=True)
+        amount = decimal(item.get("volume"))
+        if filled + remaining != amount:
+            raise InvalidProviderResponse("bitunix_limit_base_amount_unverified")
+        status = order_status(item.get("status"))
+        if (
+            (status == OrderStatus.OPEN and filled)
+            or (status == OrderStatus.FILLED and filled != amount)
+            or (status == OrderStatus.PARTIAL and not 0 < filled < amount)
+        ):
+            raise InvalidProviderResponse("bitunix_limit_fill_mismatch")
+        average = decimal(item["avgPrice"], allow_zero=True) if item.get("avgPrice") else None
+        if filled and not average:
+            raise InvalidProviderResponse("bitunix_limit_average_missing")
+        stamp = item.get("ctime")
+        if not stamp:
+            raise InvalidProviderResponse("bitunix_limit_timestamp_missing")
+        stamp = parse_datetime(stamp) if isinstance(stamp, str) else observed_at(stamp)
+        if stamp is None or timezone.is_naive(stamp):
+            raise InvalidProviderResponse("bitunix_limit_timestamp_invalid")
+        fee = decimal(item["fee"], allow_zero=True) if item.get("fee") is not None else None
+        fee_asset = str(item.get("feeCoin") or "").upper()
+        if fee is not None and not fee_asset:
+            raise InvalidProviderResponse("bitunix_limit_fee_asset_missing")
+        return Order(
+            order_id=order_id,
+            client_order_id="",
+            symbol=symbol,
+            side=side,
+            order_type="limit",
+            amount=amount,
+            price=decimal(item.get("price")),
+            filled_amount=filled,
+            average_price=average or None,
+            status=status,
+            created_at=stamp,
+            fee_amount=fee,
+            fee_asset=fee_asset or None,
         )
 
     def place_order(self, **intent):
         if str(intent["order_type"]).lower() != "limit":
             raise UnsupportedOperationError("bitunix_market_receipt_unit_unverified")
-        payload = self._request(
-            "POST",
-            "/api/spot/v1/order/place_order",
-            {
-                "side": 2 if str(intent["side"]).lower() == "buy" else 1,
-                "type": 2 if str(intent["order_type"]).lower() == "market" else 1,
-                "volume": str(intent["amount"]),
-                "price": str(intent.get("price") or "0"),
-                "symbol": provider_symbol(intent["symbol"]),
-            },
-            signed=True,
+        side = str(intent["side"]).lower()
+        if side not in {"buy", "sell"}:
+            raise InvalidProviderResponse("bitunix_limit_side_invalid")
+        amount, price = decimal(intent["amount"]), decimal(intent.get("price"))
+        body = {
+            "side": 2 if side == "buy" else 1,
+            "type": 1,
+            "volume": format(amount, "f"),
+            "price": format(price, "f"),
+            "symbol": provider_symbol(intent["symbol"]),
+        }
+        row = self._request("POST", "/api/spot/v1/order/place_order", body, signed=True)
+        order_id, symbol, ack_side = self._limit_identity(row)
+        if (
+            str(row.get("placeStatus")) != "1"
+            or ack_side != side
+            or provider_symbol(symbol) != body["symbol"]
+            or decimal(row.get("volume")) != amount
+            or decimal(row.get("price")) != price
+        ):
+            raise InvalidProviderResponse("bitunix_limit_ack_unverified")
+        # Acknowledgement is not execution evidence; worker persists this ID
+        # before independent detail readback. Never manufacture a client ID.
+        return Order(
+            order_id=order_id,
+            client_order_id="",
+            symbol=symbol,
+            side=side,
+            order_type="limit",
+            amount=amount,
+            price=price,
+            filled_amount=Decimal("0"),
+            average_price=None,
+            status=OrderStatus.OPEN,
+            created_at=timezone.now(),
         )
-        return self._bitunix_order(payload, intent)
 
     def cancel_order(self, order_id):
         existing = self.fetch_order(order_id)
@@ -397,11 +463,14 @@ class BitunixAdapter(SpotAdapterBase):
         return self.fetch_order(order_id)
 
     def fetch_order(self, order_id):
-        return self._bitunix_order(
+        order = self._bitunix_order(
             self._request(
                 "GET", "/api/spot/v1/order/detail", {"orderId": str(order_id)}, signed=True
             )
         )
+        if order.order_id != str(order_id):
+            raise InvalidProviderResponse("bitunix_limit_detail_id_mismatch")
+        return order
 
     def fetch_open_orders(self, symbol=None):
         if not symbol:

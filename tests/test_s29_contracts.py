@@ -74,6 +74,11 @@ def fixture_for(code):
             "volume": "0.01",
             "price": "65000",
             "status": "1",
+            "type": "1",
+            "placeStatus": "1",
+            "dealVolume": "0",
+            "leftVolume": "0.01",
+            "ctime": "2026-12-23T10:00:00Z",
         }
         return {
             ("GET", "/api/spot/v1/user/account"): {

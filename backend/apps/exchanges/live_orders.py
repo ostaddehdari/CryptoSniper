@@ -606,6 +606,11 @@ def reconcile_live_spot_order(order_id):
             )
         elif order.external_order_id:
             receipt = adapter.fetch_order(order.external_order_id)
+        elif order.account.exchange.adapter_code == "bitunix":
+            # No documented client ID on Bitunix Spot submit. Never bind a
+            # likely match or issue another POST after a lost acknowledgement.
+            raise_issue(order.account_id, key, "provider_outcome_unknown")
+            return "unknown"
         else:
             if order.account.exchange.adapter_code in {"weex", "nobitex"}:
                 receipt = adapter.fetch_order_by_client_id(order.client_order_id)

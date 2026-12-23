@@ -176,16 +176,17 @@ def queue_live_spot_order(owner, account, cleaned):
     order_type = cleaned.get("order_type", "limit")
     existing = LiveSpotOrder.objects.filter(owner=owner, request_key=request_key).first()
     if existing:
-        if order_type == "market" or existing.order_type == "market":
-            if (
-                existing.account_id != account.pk
-                or existing.market_id != cleaned["market"].pk
-                or existing.order_type != order_type
-                or existing.side != cleaned["side"]
-                or existing.amount != cleaned["amount"]
-                or existing.price != cleaned["price"]
-            ):
-                raise ValidationError("شناسهٔ درخواست قبلی با سفارش Market جدید یکسان نیست.")
+        if (
+            existing.account_id != account.pk
+            or existing.market_id != cleaned["market"].pk
+            or existing.order_type != order_type
+            or existing.side != cleaned["side"]
+            or existing.amount != cleaned["amount"]
+            or existing.price != cleaned["price"]
+            or existing.close_source_id != getattr(cleaned.get("close_source"), "pk", None)
+            or existing.scheduled_due_at != cleaned.get("scheduled_due_at")
+        ):
+            raise ValidationError("شناسهٔ درخواست قبلی با سفارش Limit یا Market جدید یکسان نیست.")
         return existing, False
     if not settings.LIVE_TRADING_ENABLED:
         raise ValidationError("Live trading روی سرور خاموش است.")
@@ -199,6 +200,10 @@ def queue_live_spot_order(owner, account, cleaned):
         amount=cleaned["amount"],
         price=cleaned["price"],
     )
+    if LiveSpotOrder.objects.filter(
+        account=account, state__in=("submitting", "uncertain")
+    ).exists():
+        raise ValidationError("ابتدا نتیجهٔ سفارش در حال ارسال یا نامعلوم حساب را تطبیق دهید.")
     if LiveSpotOrder.objects.filter(
         account=account,
         order_type="market",
@@ -249,6 +254,25 @@ def queue_live_spot_order(owner, account, cleaned):
             .exists()
         ):
             raise ValidationError("خرید تأییدشده برای بستن دستی در دسترس نیست.")
+    if cleaned["side"] == "buy":
+        reserved = Decimal("0")
+        for pending in LiveSpotOrder.objects.filter(
+            account=account,
+            market__quote_asset_id=market.quote_asset_id,
+            side="buy",
+            state__in=("pending", "submitting", "open", "partial", "uncertain"),
+        ).select_related("market"):
+            fee = pending.market.taker_fee
+            if not pending.price or fee is None or not Decimal("0") <= fee < Decimal("1"):
+                raise ValidationError("رزرو سفارش خرید قبلی نامشخص است؛ تطبیق لازم است.")
+            reserved += (pending.amount - pending.filled_amount) * pending.price * (1 + fee)
+        balance = (
+            account.balance_snapshots.filter(asset_id=market.quote_asset_id, wallet_scope="spot")
+            .order_by("-captured_at")
+            .first()
+        )
+        if balance.free_balance < amount * price * (1 + market.taker_fee) + reserved:
+            raise ValidationError("موجودی آزاد پس از رزرو سفارش‌های خرید کافی نیست.")
     if cleaned["side"] == "sell":
         # The snapshot may not yet reflect durable but unsubmitted sell intents.
         pending = LiveSpotOrder.objects.filter(
@@ -312,15 +336,26 @@ def _validate_receipt(order, receipt):
         raise InvalidProviderResponse("provider_order_side_mismatch")
     if receipt.amount != order.amount:
         raise InvalidProviderResponse("provider_order_amount_mismatch")
-    if receipt.filled_amount < 0 or receipt.filled_amount > order.amount:
+    if not receipt.filled_amount.is_finite() or not 0 <= receipt.filled_amount <= order.amount:
         raise InvalidProviderResponse("provider_order_fill_invalid")
     if receipt.client_order_id and receipt.client_order_id != order.client_order_id:
         raise InvalidProviderResponse("provider_client_order_id_mismatch")
     if not receipt.order_id:
         raise InvalidProviderResponse("provider_order_id_missing")
+    if receipt.status == OrderStatus.FILLED and receipt.filled_amount != order.amount:
+        code = (
+            "provider_market_fill_incomplete"
+            if order.order_type == "market"
+            else "provider_order_fill_incomplete"
+        )
+        raise InvalidProviderResponse(code)
+    if order.order_type == "limit" and receipt.price != order.price:
+        raise InvalidProviderResponse("provider_order_limit_price_mismatch")
+    if receipt.average_price is not None and (
+        not receipt.average_price.is_finite() or receipt.average_price <= 0
+    ):
+        raise InvalidProviderResponse("provider_order_average_invalid")
     if order.order_type == "market":
-        if receipt.status == OrderStatus.FILLED and receipt.filled_amount != order.amount:
-            raise InvalidProviderResponse("provider_market_fill_incomplete")
         if receipt.filled_amount > 0 and not receipt.average_price:
             raise InvalidProviderResponse("provider_market_average_missing")
         for value in (receipt.fee_amount, receipt.filled_quote):
@@ -441,6 +476,10 @@ def execute_live_spot_order(order_id):
                     )
                 )
                 # Persist the provider ID before readback. No second POST after uncertainty.
+                if not external_id or LiveSpotOrder.objects.filter(
+                    account=current, external_order_id=external_id
+                ).exclude(pk=order.pk).exists():
+                    raise InvalidProviderResponse("provider_order_identity_conflict")
                 order.external_order_id = external_id
                 order.save(update_fields=("external_order_id", "updated_at"))
             else:
@@ -454,6 +493,10 @@ def execute_live_spot_order(order_id):
                     price=order.price,
                 )
                 _validate_receipt(order, receipt)
+                if LiveSpotOrder.objects.filter(
+                    account=current, external_order_id=receipt.order_id
+                ).exclude(pk=order.pk).exists():
+                    raise InvalidProviderResponse("provider_order_identity_conflict")
                 order.external_order_id = receipt.order_id
                 order.save(update_fields=("external_order_id", "updated_at"))
         # The durable acknowledgement is committed before external readback.
@@ -534,10 +577,9 @@ def reconcile_live_spot_order(order_id):
     }
     if order.state not in observable:
         return "unchanged"
-    # Do not race an in-flight Market worker before its durable acknowledgement.
+    # Do not race an in-flight worker before its durable acknowledgement.
     if (
-        order.order_type == "market"
-        and order.state == LiveSpotOrder.State.SUBMITTING
+        order.state == LiveSpotOrder.State.SUBMITTING
         and timezone.now() < order.updated_at + timedelta(seconds=120)
     ):
         return "unchanged"
@@ -587,7 +629,13 @@ def reconcile_live_spot_order(order_id):
     with transaction.atomic():
         # Serialize recovery-to-ID binding on this account. Never attach one
         # exchange order to two internal requests, even across worker retries.
-        UserExchangeAccount.objects.select_for_update().get(pk=order.account_id)
+        account = UserExchangeAccount.objects.select_for_update().get(pk=order.account_id)
+        if (
+            account.credentials_encrypted != order.account.credentials_encrypted
+            or account.credential_key_version != order.account.credential_key_version
+        ):
+            raise_issue(order.account_id, key, "credential_changed_during_reconciliation")
+            return "discrepancy"
         locked = LiveSpotOrder.objects.select_for_update().get(pk=order_id)
         if locked.state not in observable:
             return "unchanged"

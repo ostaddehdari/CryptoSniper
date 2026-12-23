@@ -171,11 +171,11 @@
 
 /* Stage33 — stable RTL shell, explicit accessible sidebar controls, reduced motion. */
 .s24-shell{--s33-sidebar-width:232px;font-family:Tahoma,Arial,sans-serif}
-.s24-sidebar{width:var(--s33-sidebar-width);padding:18px 12px;overflow:auto;gap:8px;transition:width .18s ease}
-.s24-workspace{margin-right:var(--s33-sidebar-width);width:calc(100% - var(--s33-sidebar-width));transition:width .18s ease,margin-right .18s ease}
+.s24-sidebar{width:var(--s33-sidebar-width);padding:18px 12px;overflow:auto;gap:8px;transition:none}
+.s24-workspace{margin-right:var(--s33-sidebar-width);width:calc(100% - var(--s33-sidebar-width));transition:none}
 .s24-brand{gap:8px;padding:4px 8px 16px}.s24-brand-mark{flex:none}
 .s24-nav{gap:3px;padding-top:12px;flex-shrink:0}
-.s24-nav a{gap:10px;min-height:40px;padding:6px 10px}
+.s24-nav a{gap:10px;min-height:40px;padding:6px 10px;transition:background-color .18s ease,color .18s ease}
 .s33-nav-icon{display:grid;place-items:center;flex:none;width:24px;height:24px;font:700 18px/1 Arial,sans-serif}
 .s33-nav-label{min-width:0;overflow-wrap:anywhere}.s24-sidebar-foot{flex-wrap:wrap}
 .s33-shell-controls{display:flex;align-items:center;gap:8px;flex:none}
@@ -248,3 +248,8 @@
   .s24-grid,.s24-overview-grid{grid-template-columns:minmax(0,1fr)}
   .s24-section-head{grid-template-columns:minmax(0,1fr)}
 }
+
+/* Resize must be atomic: never interpolate between mobile 100% and desktop sidebar widths. */
+.s24-ticker strong{white-space:nowrap;overflow-wrap:normal}
+.s24-ticker:has([data-shell-usdt-toman]){flex-wrap:wrap}
+@media(max-width:760px){.s24-ticker strong{white-space:normal;overflow-wrap:anywhere}}

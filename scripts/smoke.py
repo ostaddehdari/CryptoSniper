@@ -154,7 +154,8 @@ def main():
                 page.wait_for_url("**/dashboard/")
                 page.locator("[data-cs24-root]").wait_for()
                 page.get_by_role("heading", name="نمای کلی").wait_for()
-                page.get_by_text("USDT / USD", exact=True).wait_for()
+                assert page.locator("[data-shell-market]").count() == 6
+                assert page.get_by_text("USDT / USD", exact=True).count() == 0
                 page.get_by_text("USDT / تومان", exact=True).wait_for()
                 assert page.locator(".s24-tickers a").count() == 0
                 assert page.locator(".s24-sidebar").count() == 1
@@ -206,7 +207,7 @@ def main():
                     lambda: UserExchangeAccount.objects.get(pk=account.pk).status == "connected"
                 )
                 page.reload()
-                page.get_by_role("button", name="BTC", exact=True).first.wait_for()
+                page.get_by_text("BTC/USDT", exact=True).first.wait_for()
                 page.screenshot(path=str(artifacts / "exchange-detail-desktop.png"), full_page=True)
 
                 # Unified Cornix workspace must execute the real account -> market ->
@@ -247,7 +248,7 @@ def main():
                         }
                     )
 
-                page.route("**/api/v1/markets/header-ticker/?layout=exchanges", ticker_fixture)
+                page.route("**/api/v1/markets/header-ticker/**", ticker_fixture)
                 page.goto(base + "/app/#/newtrade")
                 page.locator("[data-cs24-root]").wait_for()
                 page.get_by_role("heading", name="معامله جدید").wait_for()
@@ -283,7 +284,7 @@ def main():
                 assert len(ticker_times) >= 3, ticker_times
                 gaps = [b - a for a, b in zip(ticker_times, ticker_times[1:], strict=False)]
                 assert all(1.5 < gap < 3.2 for gap in gaps), gaps
-                page.unroute("**/api/v1/markets/header-ticker/?layout=exchanges", ticker_fixture)
+                page.unroute("**/api/v1/markets/header-ticker/**", ticker_fixture)
                 print("PASS W07 single two-second header ticker and incremental candle request")
                 page.locator('[data-newtrade-form] [name="entry_price"]').fill("65000")
                 page.locator('[data-newtrade-form] [name="tp1"]').fill("70000")
@@ -425,7 +426,8 @@ def main():
                 page.goto(base + "/dashboard/")
                 page.locator("[data-cs24-root]").wait_for()
                 page.get_by_role("heading", name="نمای کلی").wait_for()
-                page.get_by_text("USDT / USD", exact=True).wait_for()
+                assert page.locator("[data-shell-market]").count() == 6
+                assert page.get_by_text("USDT / USD", exact=True).count() == 0
                 page.get_by_text("USDT / تومان", exact=True).wait_for()
                 assert page.locator(".s24-tickers a").count() == 0
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -534,7 +536,7 @@ def main():
                 page.get_by_role("heading", name="دیده‌بان بازار").wait_for()
                 page.get_by_role("button", name="＋").first.click()
                 page.wait_for_url("**/watchlist/?list=*")
-                page.get_by_text("BTC/USDT", exact=True).first.wait_for()
+                page.get_by_role("button", name="BTC", exact=True).first.wait_for()
                 page.screenshot(path=str(artifacts / "watchlist-desktop.png"), full_page=True)
                 watch_market_id = int(
                     page.get_by_role("link", name="معامله دستی")

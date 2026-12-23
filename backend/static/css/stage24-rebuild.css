@@ -263,3 +263,5 @@ button.s32-account-row[aria-pressed="true"]{outline:2px solid var(--s24-accent);
 .s24-chart-panel:fullscreen{background:var(--s24-surface,#fff);padding:16px;overflow:auto}
 .s24-chart-panel:fullscreen .s24-chart-wrap{height:calc(100vh - 180px);min-height:260px}
 .s24-chart-wrap canvas{cursor:crosshair}
+button.s32-account-row{direction:ltr}
+button.s32-account-row>span{direction:rtl;text-align:right}

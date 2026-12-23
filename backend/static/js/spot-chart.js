@@ -179,7 +179,8 @@
     state.rows=mergeRows(state.rows,rows,anchor);
     restoreAnchor(state,anchor);
     state.levels=(customLevels??payload.overlay?.levels??[]).filter(row=>positive(row.price));
-    state.payload=payload;state.loadButton.disabled=!state.loader||state.loading;state.redraw();
+    state.payload=payload;state.loadButton.disabled=!state.loader||state.loading;
+    if(!document.hidden&&canvas.clientWidth)draw(canvas,status,state);else state.redraw();
   }
   function setHistoryLoader(canvas,loader){
     const state=states.get(canvas);if(state){state.loader=loader;state.loadButton.disabled=!loader||state.loading;}

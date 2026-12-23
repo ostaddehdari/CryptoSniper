@@ -166,10 +166,16 @@
         node.insertBefore(el,node.children[index]||null);
         if(!document.hidden&&!reducedMotion.matches)window.gsap?.from(el,{opacity:0,y:6,duration:.22,clearProps:"opacity,transform",overwrite:true});
       }else{
-        if(el._html!==html){el.innerHTML=html;el._html=html;}
+        if(el._html!==html){
+          el.innerHTML=html;el._html=html;
+          const price=card.quote?.stale?null:card.quote?.price;
+          if(price!=null&&el._price!=null&&price!==el._price&&!document.hidden&&!reducedMotion.matches)
+            window.gsap?.fromTo(el,{opacity:.78},{opacity:1,duration:.18,clearProps:"opacity",overwrite:true});
+        }
         if(node.children[index]!==el)node.insertBefore(el,node.children[index]||null);
         old.delete(key);
       }
+      el._price=card.quote?.stale?null:card.quote?.price;
     });
     for(const el of old.values()){window.gsap?.killTweensOf(el);el.remove();}
   }

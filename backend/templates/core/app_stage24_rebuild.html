@@ -84,7 +84,11 @@
       <div class="s24-panel-head"><strong>تعریف معامله</strong><span class="s24-status">SPOT / MARGIN</span></div>
       <form class="s24-trade-form" data-newtrade-form>
         <label>حساب صرافی<select name="account" required data-account-select><option value="">انتخاب حساب</option></select></label>
-        <output class="s24-muted" role="status" data-spot-usdt>ابتدا حساب را انتخاب کنید.</output>
+        <div class="s24-panel" role="status" aria-live="polite">
+          <span class="s24-muted">تتر آزاد Spot</span>
+          <strong class="s24-overview-number" data-spot-usdt dir="ltr">—</strong>
+          <small class="s24-muted" data-spot-usdt-meta>ابتدا حساب را انتخاب کنید.</small>
+        </div>
         <label>بازار
           <div class="s24-market-picker">
             <input type="search" autocomplete="off" data-market-search placeholder="بعد از انتخاب صرافی، بازارها اینجا نمایش داده می‌شوند">

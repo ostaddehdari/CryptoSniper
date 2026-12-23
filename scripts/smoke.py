@@ -251,6 +251,8 @@ def main():
                 ) as market_response:
                     page.locator("[data-account-select]").select_option(str(account.pk))
                 assert market_response.value.status == 200
+                wait_for(lambda: "USDT" in page.locator("[data-spot-usdt]").inner_text())
+                assert "کل:" in page.locator("[data-spot-usdt-meta]").inner_text()
                 page.locator(f'[data-market-id="{smoke_market.pk}"]').wait_for()
                 with page.expect_response(
                     lambda res: (

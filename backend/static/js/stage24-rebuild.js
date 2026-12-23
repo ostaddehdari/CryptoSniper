@@ -133,23 +133,44 @@
 
   let balanceGeneration = 0;
   let selectedCapabilities=null;
-  async function loadBalance() {
-    const account = qs("[data-account-select]").value;
+  let balanceInFlight=null;
+  let lastBalanceRequest=0;
+  async function loadBalance(polling=false) {
+    const select = qs("[data-account-select]");
+    const account = select?.value;
     const output = qs("[data-spot-usdt]");
+    const meta = qs("[data-spot-usdt-meta]");
+    if (!output || !meta) return;
+    if (polling && (!account || balanceInFlight?.account===account || Date.now()-lastBalanceRequest<10000)) return;
     const generation = ++balanceGeneration;
-    selectedCapabilities=null;
-    output.textContent = account ? "در حال دریافت موجودی Spot…" : "ابتدا حساب را انتخاب کنید.";
-    if (!account) return;
+    if (!polling) {
+      selectedCapabilities=null;
+      output.textContent="—";
+      meta.textContent=account ? "در حال دریافت موجودی Spot…" : "ابتدا حساب را انتخاب کنید.";
+      updateEntryNote();
+    }
+    if (!account) { balanceInFlight=null; return; }
+    balanceInFlight={account,generation};
+    lastBalanceRequest=Date.now();
     try {
       const payload = await api(appPath(`/api/v1/exchange-accounts/${account}/`));
-      if (generation !== balanceGeneration) return;
+      if (generation !== balanceGeneration || select.value !== account) return;
       selectedCapabilities=payload;
       updateEntryNote();
-      const b = payload.spot_usdt;
-      output.textContent = !b ? "موجودی تتر نامعلوم؛ حساب را همگام‌سازی کنید."
-        : `آزاد: ${n(b.free)} USDT · مسدود: ${n(b.locked)} · کل: ${n(b.total)} · ${b.stale ? "قدیمی؛ " : ""}${faDate(b.captured_at)}`;
+      const balance = payload.spot_usdt;
+      output.textContent=balance ? `${n(balance.free)} USDT` : "—";
+      meta.textContent=balance
+        ? `مسدود: ${n(balance.locked)} · کل: ${n(balance.total)} · ${balance.stale ? "موجودی قدیمی؛ " : ""}${faDate(balance.captured_at)}`
+        : "موجودی تتر نامعلوم؛ حساب را همگام‌سازی کنید.";
     } catch (error) {
-      if (generation === balanceGeneration) output.textContent = error.message;
+      if (generation === balanceGeneration && select.value === account) {
+        selectedCapabilities=null;
+        output.textContent="—";
+        meta.textContent="موجودی در دسترس نیست؛ "+error.message;
+        updateEntryNote();
+      }
+    } finally {
+      if(balanceInFlight?.generation===generation) balanceInFlight=null;
     }
   }
 
@@ -656,6 +677,7 @@
       }
       if (state.route === "trades") {refreshTradeMarks();if(state.selectedTrade?.market_id)selectTrade(state.selectedTrade);}
       if (state.route === "newtrade") {
+        loadBalance(true);
         if(state.market)loadNewTradeChart();
         if(!qs("[data-market-results]").hidden)searchMarkets(searchedTerm,true);
       }

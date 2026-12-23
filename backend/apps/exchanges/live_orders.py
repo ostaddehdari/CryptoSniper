@@ -476,9 +476,12 @@ def execute_live_spot_order(order_id):
                     )
                 )
                 # Persist the provider ID before readback. No second POST after uncertainty.
-                if not external_id or LiveSpotOrder.objects.filter(
-                    account=current, external_order_id=external_id
-                ).exclude(pk=order.pk).exists():
+                if (
+                    not external_id
+                    or LiveSpotOrder.objects.filter(account=current, external_order_id=external_id)
+                    .exclude(pk=order.pk)
+                    .exists()
+                ):
                     raise InvalidProviderResponse("provider_order_identity_conflict")
                 order.external_order_id = external_id
                 order.save(update_fields=("external_order_id", "updated_at"))
@@ -493,9 +496,13 @@ def execute_live_spot_order(order_id):
                     price=order.price,
                 )
                 _validate_receipt(order, receipt)
-                if LiveSpotOrder.objects.filter(
-                    account=current, external_order_id=receipt.order_id
-                ).exclude(pk=order.pk).exists():
+                if (
+                    LiveSpotOrder.objects.filter(
+                        account=current, external_order_id=receipt.order_id
+                    )
+                    .exclude(pk=order.pk)
+                    .exists()
+                ):
                     raise InvalidProviderResponse("provider_order_identity_conflict")
                 order.external_order_id = receipt.order_id
                 order.save(update_fields=("external_order_id", "updated_at"))

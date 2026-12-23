@@ -1,0 +1,42 @@
+"""Exercise the exact managed-upgrade admission code without touching production."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+INSTALLER = ROOT / "scripts/cryptosniper-stage24-rebuild-run.sh"
+DEPLOYED_SOURCE = "c5c60f0a1125a2ddd850e3183e76940a1f5a668a"
+
+
+def test_current_srun_source_is_allowed_but_unknown_source_is_not(tmp_path):
+    source = INSTALLER.read_text()
+    body = source.split("step 'CHECK EXISTING INSTALLATION AND PORTS'", 1)[1]
+    code = body.split("python3 - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    assignments = dict(re.findall(r"^([A-Z0-9_]+)=([a-f0-9]{40})$", source, re.M))
+    config = {
+        "SERVER_HOST": "example.test",
+        "URL_PREFIX": "/cryptosniper",
+        "WEB_PORT": "18000",
+        "PG_PORT": "15432",
+        "REDIS_PORT": "16379",
+    }
+    env = {
+        **os.environ,
+        **assignments,
+        **config,
+        "CONFIG_DIR": str(tmp_path),
+        "SOURCE_COMMIT": "a" * 40,
+    }
+    for pin, expected in ((DEPLOYED_SOURCE, 0), ("b" * 40, 1)):
+        (tmp_path / "install.json").write_text(json.dumps({**config, "SOURCE_COMMIT": pin}))
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            env=env,
+            capture_output=True,
+            check=False,
+        )
+        assert result.returncode == expected, result.stderr.decode()

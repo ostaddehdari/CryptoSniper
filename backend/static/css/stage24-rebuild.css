@@ -253,3 +253,13 @@
 .s24-ticker strong{white-space:nowrap;overflow-wrap:normal}
 .s24-ticker:has([data-shell-usdt-toman]){flex-wrap:wrap}
 @media(max-width:760px){.s24-ticker strong{white-space:normal;overflow-wrap:anywhere}}
+
+.s33-account-filter{display:flex;align-items:center;gap:6px;max-width:100%;font-size:.82rem}
+.s33-account-filter select{max-width:100%;border:1px solid var(--s24-line);border-radius:8px;background:var(--s24-surface);color:inherit;padding:5px}
+button.s32-account-row{width:100%;background:transparent;color:inherit;text-align:start;border:0;border-bottom:1px solid var(--s24-line);cursor:pointer}
+button.s32-account-row>span{display:flex;flex-direction:column;gap:4px;min-width:0}
+button.s32-account-row[aria-pressed="true"]{outline:2px solid var(--s24-accent);outline-offset:-2px;border-radius:8px}
+.s32-sparkline.s32-up{color:#15966c}.s32-sparkline.s32-down{color:#e34d62}
+.s24-chart-panel:fullscreen{background:var(--s24-surface,#fff);padding:16px;overflow:auto}
+.s24-chart-panel:fullscreen .s24-chart-wrap{height:calc(100vh - 180px);min-height:260px}
+.s24-chart-wrap canvas{cursor:crosshair}

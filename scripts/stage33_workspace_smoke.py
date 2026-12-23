@@ -4,7 +4,7 @@ import mimetypes
 import os
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import django
 from playwright.sync_api import sync_playwright
@@ -82,7 +82,33 @@ def run():
                     }
                 )
             if "open-cards" in path:
-                return route.fulfill(json={"cards": []})
+                query = parse_qs(urlsplit(route.request.url).query)
+                account = query.get("account", [""])[0]
+                cards = [
+                    {
+                        "key": "paper:1",
+                        "kind": "paper",
+                        "category": "paper_position",
+                        "symbol": "BTC/USDT",
+                        "account_label": "Fixture One",
+                        "exchange": "paper",
+                        "unit": "USDT",
+                        "gross_pnl": "2.36638138",
+                        "gross_pnl_percent": "2.2",
+                        "sparkline": {
+                            "interval": "1m",
+                            "fresh_last": True,
+                            "points": [
+                                {"time": "2026-01-01T00:00:00Z", "price": "100"},
+                                {"time": "2026-01-01T00:01:00Z", "price": "101"},
+                            ],
+                            "markers": [
+                                {"time": "2026-01-01T00:01:00Z", "price": "101", "slot": 1}
+                            ],
+                        },
+                    }
+                ]
+                return route.fulfill(json={"cards": [] if account == "2" else cards})
             if "/api/v1/dashboard/" in path:
                 return route.fulfill(
                     json={
@@ -106,7 +132,30 @@ def run():
                         },
                         "live_usdt_total_known": "1.36638138",
                         "live_usdt_unknown": 0,
-                        "accounts": [],
+                        "accounts": [
+                            {
+                                "id": 1,
+                                "label": "Fixture One",
+                                "exchange": "paper",
+                                "environment": "paper",
+                                "connection_status": "connected",
+                                "spot_free_usdt": "2.36638138",
+                                "spot_usdt_valuation": {
+                                    "known_rows": 1,
+                                    "known_total": "2.36638138",
+                                    "complete": True,
+                                    "as_of": "2026-01-01T00:00:00Z",
+                                },
+                            },
+                            {
+                                "id": 2,
+                                "label": "Fixture Two",
+                                "exchange": "lbank",
+                                "environment": "live",
+                                "connection_status": "restricted",
+                                "spot_free_usdt": None,
+                            },
+                        ],
                     }
                 )
             return route.fulfill(status=404)
@@ -117,6 +166,29 @@ def run():
         page.wait_for_function(
             "document.querySelector('[data-overview-capital]').textContent === '2.4 USDT'"
         )
+        card = page.locator('[data-card-key="paper:1"]')
+        card.wait_for()
+        assert "2.4 USDT" in card.inner_text()
+        assert card.locator("svg circle").count() == 2
+        assert page.evaluate("window.gsap.version") == "3.13.0"
+        card.evaluate("el => window.originalCard = el")
+        page.wait_for_timeout(2300)
+        assert card.evaluate("el => el === window.originalCard")
+        page.locator("[data-overview-account-filter]").select_option("2")
+        page.wait_for_function(
+            "document.querySelector('[data-overview-trade-cards]').textContent.includes('ثبت نشده')"
+        )
+        page.locator("[data-overview-account-filter]").select_option("")
+        card.wait_for()
+        page.locator("[data-overview-compact-accounts]").locator("xpath=..").evaluate(
+            "el => el.open = true"
+        )
+        assert "2.4 USDT" in page.locator('[data-overview-account="1"]').inner_text()
+        assert "نامعلوم" in page.locator('[data-overview-account="2"]').inner_text()
+        page.locator('[data-overview-account="2"]').click()
+        assert page.locator("[data-overview-account-filter]").input_value() == "2"
+        page.locator("[data-overview-account-filter]").select_option("")
+        card.wait_for()
         assert page.locator("[data-overview-capital-free]").inner_text() == "1.4 USDT"
         assert page.locator("[data-overview-capital-locked]").inner_text() == "1.0 USDT"
         assert "پوشش ناقص" in page.locator("[data-overview-capital-status]").inner_text()

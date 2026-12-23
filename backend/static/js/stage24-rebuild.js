@@ -113,41 +113,99 @@
   }
 
 
-  let openCardsBusy = false;
+  let openCardsRequest = null;
   let lastOpenCards = 0;
+  let selectedOverviewAccount = "";
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   function sparkline(history) {
-    const values = (history?.points || []).map(point => Number(point.price));
-    if (values.length < 2 || values.some(value => !Number.isFinite(value) || value <= 0))
-      return '<small class="s24-muted">تاریخچه موجود نیست</small>';
-    const low = Math.min(...values), high = Math.max(...values), span = high-low;
-    const positions = values.map((value, i) => {
-      const y = span ? 42 - 38 * (value - low) / span : 23;
-      return (2 + i * 156 / (values.length - 1)).toFixed(2) + "," + y.toFixed(2);
-    }).join(" ");
-    return '<svg viewBox="0 0 160 46" role="img" aria-label="تاریخچه '+esc(history.interval)+'" class="s32-sparkline"><polyline points="'+positions+'" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
+    const points = (history?.points || []).map(p => ({time:Date.parse(p.time),price:Number(p.price)}));
+    if (points.length < 2 || points.some(p => !Number.isFinite(p.time) || !Number.isFinite(p.price) || p.price <= 0))
+      return '<small class="s24-muted">تاریخچه معتبر از ورود موجود نیست</small>';
+    const first = points[0], last = points.at(-1), spanTime=last.time-first.time;
+    if (spanTime <= 0) return '<small class="s24-muted">تاریخچه معتبر از ورود موجود نیست</small>';
+    const markers=(history.markers||[]).map(m=>({time:Date.parse(m.time),price:Number(m.price),slot:m.slot}))
+      .filter(m=>m.time>=first.time&&m.time<=last.time&&Number.isFinite(m.price)&&m.price>0);
+    const values=points.concat(markers).map(p=>p.price);
+    const low=Math.min(...values), high=Math.max(...values), span=high-low;
+    const pos=p=>[2+156*(p.time-first.time)/spanTime,span?42-38*(p.price-low)/span:23];
+    const line=points.map(p=>pos(p).map(x=>x.toFixed(2)).join(",")).join(" ");
+    const dot=p=>pos(p).map(x=>x.toFixed(2));
+    const [x,y]=dot(last);
+    const color=last.price>=first.price?"s32-up":"s32-down";
+    const targetDots=markers.map(m=>{const [cx,cy]=dot(m);return '<circle cx="'+cx+'" cy="'+cy+'" r="3" fill="currentColor"><title>Paper TP'+esc(m.slot)+' · اجرای ثبت‌شده</title></circle>';}).join("");
+    return '<svg viewBox="0 0 160 46" role="img" aria-label="تاریخچه واقعی '+esc(history.interval)+' از ورود" class="s32-sparkline '+color+'"><polyline points="'+line+'" fill="none" stroke="currentColor" stroke-width="1.8"/>'+targetDots+
+      (history.fresh_last?'<circle cx="'+x+'" cy="'+y+'" r="2.8" fill="currentColor"><title>آخرین قیمت تازه</title></circle>':'')+'</svg><small class="s24-muted">'+(history.truncated?"بخش آغازین تاریخچه؛ محدود به ۳۰۰ کندل":history.fresh_last?"قیمت تازه · داده بازار":"تاریخچه بازار؛ قیمت تازه موجود نیست")+'</small>';
   }
   function renderOpenCard(card) {
     const quote = card.quote, unit = esc(card.unit || ""), pnl = card.gross_pnl;
-    const label = card.kind === "paper" ? "Paper" : card.origin_label;
+    const label = card.kind === "paper" ? "Paper · داخل سایت" : card.origin_label;
+    const category=({paper_position:"موقعیت شبیه‌سازی‌شده",paper_order:"سفارش Paper",live_order:"سفارش واقعی؛ نه موجودی",managed_position:"موقعیت مدیریت‌شده",open_order:"سفارش صرافی"})[card.category]||"وضعیت نامشخص";
     const tp = (card.targets || []).map(t => '<span class="s32-target">TP'+esc(t.slot)+(t.slot===4?' (قدیمی)':'')+' · '+n(t.price)+' · '+esc(({waiting:"منتظر",partial:"بخشی اجرا شد",filled:"تکمیل",cancelled:"لغو",unverified:"تأیید نشده"})[t.state] || t.state)+'</span>').join("");
-    return '<article class="s32-trade-card"><header><strong dir="ltr">'+esc(card.symbol)+'</strong><small>'+esc(card.account_label)+' · '+esc(card.exchange)+'</small></header><small>'+esc(label)+' · '+esc(card.state_label || card.state)+'</small>'+
-      sparkline(card.sparkline)+'<dl><div><dt>ورود</dt><dd>'+n(card.position_entry || card.entry)+' '+unit+'</dd></div><div><dt>قیمت '+(quote?.stale?"قدیمی":"فعلی")+'</dt><dd>'+n(quote?.price)+' '+unit+'</dd></div><div><dt>سود و زیان ناخالص</dt><dd class="'+(pnl!==null?(Number(pnl)>=0?"s32-up":"s32-down"):"")+'">'+(pnl===null?"—":money(pnl, card.unit)+" "+unit)+'</dd></div><div><dt>برآورد کارمزد خروج</dt><dd>'+(card.estimated_exit_fee===null?"نامعلوم":money(card.estimated_exit_fee, card.unit)+" "+unit)+'</dd></div><div><dt>SL</dt><dd>'+n(card.stop_loss)+' '+unit+'</dd></div><div><dt>فاصله SL</dt><dd>'+ (card.stop_distance_percent===null?"—":n(card.stop_distance_percent)+"%")+'</dd></div></dl>'+
-      '<div class="s32-targets">'+(tp || '<small>اهداف ثبت‌شده ندارد</small>')+'</div><small>'+esc(card.protection || "حفاظت تأیید نشده")+' · Trailing: '+esc(({active:"فعال در موتور",configured:"تنظیم‌شده",off:"خاموش"})[card.trailing] || "نامعلوم")+'</small><small>'+esc(quote?.observed_at ? faDate(quote.observed_at) : "بدون قیمت")+'</small></article>';
+    const pct=card.gross_pnl_percent;
+    return '<header><strong dir="ltr">'+esc(card.symbol)+'</strong><small>'+esc(card.account_label)+' · '+esc(card.exchange)+'</small></header><small>'+esc(label)+' · '+esc(card.state_label || card.state)+'</small><small>'+esc(category)+(card.execution_amount!=null?' · مقدار اجرای ثبت‌شده: '+n(card.execution_amount):'')+'</small>'+
+      sparkline(card.sparkline)+'<dl><div><dt>ورود / قیمت سفارش</dt><dd>'+n(card.position_entry || card.entry)+' '+unit+'</dd></div><div><dt>قیمت '+(quote?.stale?"قدیمی":quote?.price==null?"ناموجود":"فعلی")+'</dt><dd>'+n(quote?.price)+' '+unit+'</dd></div><div><dt>برآورد سود و زیان ناخالص</dt><dd class="'+(pnl!=null?(Number(pnl)>=0?"s32-up":"s32-down"):"")+'">'+(pnl==null?"—":money(pnl, card.unit)+" "+unit)+(pct!=null?" · "+Number(pct).toFixed(2)+"%":"")+'</dd></div><div><dt>برآورد کارمزد خروج</dt><dd>'+(card.estimated_exit_fee==null?"نامعلوم":money(card.estimated_exit_fee, card.unit)+" "+unit)+'</dd></div><div><dt>SL</dt><dd>'+n(card.stop_loss)+' '+unit+'</dd></div><div><dt>فاصله SL</dt><dd>'+ (card.stop_distance_percent==null?"—":n(card.stop_distance_percent)+"%")+'</dd></div></dl>'+
+      '<div class="s32-targets">'+(tp || '<small>اهداف ثبت‌شده ندارد</small>')+'</div><small>'+esc(card.protection || "حفاظت تأیید نشده")+' · Trailing: '+esc(({active:"فعال در موتور",configured:"تنظیم‌شده",off:"خاموش"})[card.trailing] || "نامعلوم")+'</small><small>'+esc(quote?.observed_at ? faDate(quote.observed_at) : "بدون قیمت")+'</small>';
   }
-  async function loadOpenCards() {
-    if (openCardsBusy || Date.now() - lastOpenCards < 10000) return;
+  function clearCards(node, message) {
+    for(const card of qsa("[data-card-key]",node)) window.gsap?.killTweensOf(card);
+    node.textContent=message;
+  }
+  function reconcileCards(node,cards) {
+    if(!cards.length){clearCards(node,"معامله باز ثبت نشده است.");return;}
+    const old=new Map(qsa("[data-card-key]",node).map(el=>[el.dataset.cardKey,el]));
+    if(!old.size)node.replaceChildren();
+    cards.forEach((card,index)=>{
+      const key=String(card.key);
+      let el=old.get(key);
+      const html=renderOpenCard(card);
+      if(!el){
+        el=document.createElement("article");
+        el.className="s32-trade-card";
+        el.dataset.cardKey=key;
+        el.innerHTML=html;el._html=html;
+        node.insertBefore(el,node.children[index]||null);
+        if(!document.hidden&&!reducedMotion.matches)window.gsap?.from(el,{opacity:0,y:6,duration:.22,clearProps:"opacity,transform",overwrite:true});
+      }else{
+        if(el._html!==html){el.innerHTML=html;el._html=html;}
+        if(node.children[index]!==el)node.insertBefore(el,node.children[index]||null);
+        old.delete(key);
+      }
+    });
+    for(const el of old.values()){window.gsap?.killTweensOf(el);el.remove();}
+  }
+  async function loadOpenCards(force=false) {
+    if (!force && (document.hidden || openCardsRequest || Date.now() - lastOpenCards < 2000)) return;
     const node = qs("[data-overview-trade-cards]");
     if (!node) return;
-    lastOpenCards = Date.now();
-    openCardsBusy = true;
+    openCardsRequest?.abort();
+    const controller=new AbortController();openCardsRequest=controller;
+    const account=selectedOverviewAccount;
+    lastOpenCards=Date.now();
     try {
-      const payload = await api(appPath("/api/v1/dashboard/open-cards/"));
-      const cards = payload.cards || [];
-      node.innerHTML = cards.length ? cards.map(renderOpenCard).join("") : '<p class="s24-muted">معامله باز ثبت نشده است.</p>';
-    } catch (_) {
-      node.textContent = "اطلاعات معاملات باز در دسترس نیست.";
-    } finally { openCardsBusy = false; }
+      const query=account?"?"+new URLSearchParams({account}):"";
+      const payload = await api(appPath("/api/v1/dashboard/open-cards/")+query,{signal:controller.signal});
+      if(openCardsRequest!==controller||account!==selectedOverviewAccount)return;
+      reconcileCards(node,payload.cards||[]);
+    } catch (error) {
+      if(openCardsRequest===controller && error.name!=="AbortError")clearCards(node,"اطلاعات معاملات باز در دسترس نیست.");
+    } finally { if(openCardsRequest===controller)openCardsRequest=null; }
   }
+  function selectOverviewAccount(account) {
+    if(account===selectedOverviewAccount)return;
+    selectedOverviewAccount=account;
+    const select=qs("[data-overview-account-filter]");if(select)select.value=account;
+    for(const row of qsa("[data-overview-account]"))row.setAttribute("aria-pressed",String(row.dataset.overviewAccount===account));
+    const node=qs("[data-overview-trade-cards]");
+    if(node)clearCards(node,"در حال دریافت معاملات حساب…");
+    loadOpenCards(true);
+  }
+  qs("[data-overview-account-filter]")?.addEventListener("change",e=>selectOverviewAccount(e.target.value));
+  qs("[data-overview-compact-accounts]")?.addEventListener("click",e=>{
+    const row=e.target.closest("[data-overview-account]");if(row)selectOverviewAccount(row.dataset.overviewAccount);
+  });
+  document.addEventListener("visibilitychange",()=>{
+    if(document.hidden){openCardsRequest?.abort();for(const el of qsa("[data-card-key]")){window.gsap?.killTweensOf(el);el.style.removeProperty("opacity");el.style.removeProperty("transform");}}
+  });
   function renderCapital(capital, failed = false) {
     const node = qs("[data-overview-capital]");
     if (!node) return;
@@ -170,12 +228,19 @@
       (capital.paper.complete ? "" : " · پوشش ناقص");
   }
   function renderCompactAccounts(accounts) {
-    const node = qs("[data-overview-compact-accounts]");
-    if (!node) return;
-    node.innerHTML = (accounts || []).map(account => {
+    const node = qs("[data-overview-compact-accounts]"), select=qs("[data-overview-account-filter]");
+    if (!node || !select) return;
+    const list=accounts||[];
+    const options='<option value="">همه حساب‌ها</option>'+list.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.label||a.id)+'</option>').join("");
+    if(select._options!==options){select.innerHTML=options;select._options=options;}
+    if(selectedOverviewAccount&&!list.some(a=>String(a.id)===selectedOverviewAccount))selectOverviewAccount("");
+    select.value=selectedOverviewAccount;
+    const html=list.map(account => {
       const valuation = account.spot_usdt_valuation;
-      return '<div class="s32-account-row"><div><strong>'+esc(account.label || account.id)+'</strong><small>'+esc(account.exchange)+' · '+esc(account.environment)+'</small></div><div><strong dir="ltr">'+(valuation?.known_rows?money(valuation.known_total,"USDT")+" USDT":"—")+'</strong><small>'+(valuation?.complete?"ارزش Spot":"پوشش ناقص")+'</small></div></div>';
+      const status=({connected:"متصل",restricted:"محدود",disconnected:"قطع",error:"خطا",pending:"در انتظار"})[account.connection_status]||account.connection_status||"نامعلوم";
+      return '<button type="button" class="s32-account-row" data-overview-account="'+esc(account.id)+'" aria-pressed="'+(String(account.id)===selectedOverviewAccount)+'"><span><strong>'+esc(account.label || account.id)+'</strong><small>'+esc(account.exchange)+' · '+esc(account.environment)+' · '+esc(status)+'</small><small>'+esc(valuation?.as_of?faDate(valuation.as_of):"زمان معتبر ناموجود")+'</small></span><span><strong dir="ltr">'+(valuation?.known_rows?money(valuation.known_total,"USDT")+" USDT":"—")+'</strong><small>آزاد: '+(account.spot_free_usdt==null?"نامعلوم":money(account.spot_free_usdt,"USDT")+" USDT")+'</small><small>'+(valuation?.complete?"ارزش Spot":"پوشش ناقص یا قدیمی")+'</small></span></button>';
     }).join("") || '<p class="s24-muted">حسابی موجود نیست.</p>';
+    if(node._html!==html){node.innerHTML=html;node._html=html;}
   }
   let overviewBusy = false;
   async function loadOverview() {
@@ -203,7 +268,7 @@
       qs("[data-overview-usdt]").textContent = "—";
       qs("[data-overview-usdt-status]").textContent = error.message;
       const accounts = qs("[data-overview-compact-accounts]");
-      if (accounts) accounts.textContent = "موجودی در دسترس نیست.";
+      if (accounts) {accounts.textContent = "موجودی در دسترس نیست.";accounts._html=null;}
     } finally { overviewBusy = false; }
   }
 
@@ -328,19 +393,8 @@
     } finally { if(chartInFlight.get(canvas)?.ticket===ticket)chartInFlight.delete(canvas); }
   }
 
-  function miniSignal(item) {
-    const long = item.side !== "short";
-    const path = long ? "M8 82 C35 98 48 20 82 72 S132 96 154 26 S205 16 224 38" : "M8 28 C35 12 48 90 82 38 S132 14 154 84 S205 92 224 62";
-    const tps = (item.targets || []).slice(0, 3);
-    return `<div class="s24-mini">
-      <svg viewBox="0 0 232 108" aria-hidden="true">
-        <path d="${path}" fill="none" stroke="#2f66e8" stroke-width="2"/>
-        <line x1="8" y1="88" x2="224" y2="88" stroke="#ef9aa3" stroke-dasharray="5 4"/>
-        ${tps.map((_, i) => `<line x1="138" y1="${65-i*20}" x2="224" y2="${65-i*20}" stroke="#35bf86" stroke-dasharray="5 4"/>`).join("")}
-        <circle cx="82" cy="72" r="5" fill="#fff" stroke="#1ba971" stroke-width="2"/>
-        <circle cx="176" cy="38" r="5" fill="#fff" stroke="#2f66e8" stroke-width="2"/>
-      </svg>
-    </div>`;
+  function miniSignal() {
+    return '<div class="s24-mini s24-muted">نمودار واقعی در جزئیات سیگنال</div>';
   }
 
   function signalCard(item) {
@@ -929,11 +983,6 @@
   });
   qs("[data-fix-loss-apply]")?.addEventListener("click", applyFixedLoss);
   window.addEventListener("hashchange", route);
-  window.addEventListener("resize", () => {
-    if (state.route === "inbox" && state.selectedSignal) selectSignal(state.selectedSignal);
-    if (state.route === "trades" && state.selectedTrade) selectTrade(state.selectedTrade);
-    if (state.route === "newtrade" && state.market) loadNewTradeChart();
-  });
   document.addEventListener("visibilitychange", restartPolling);
 
   route();

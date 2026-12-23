@@ -19,7 +19,7 @@
     <article class="s24-panel"><span class="s24-overview-label">سیگنال‌های فعال</span><strong class="s24-overview-number" data-overview-signals>—</strong></article>
   </div>
   <div class="s32-dashboard-layout">
-    <article class="s24-panel"><div class="s24-panel-head"><strong>معاملات باز</strong><a href="#/trades">همه معاملات</a></div><div data-overview-trade-cards class="s32-trade-cards" aria-live="polite">در حال دریافت…</div></article>
+    <article class="s24-panel"><div class="s24-panel-head"><strong>معاملات باز</strong><label class="s33-account-filter">حساب <select data-overview-account-filter aria-label="فیلتر حساب معاملات باز"><option value="">همه حساب‌ها</option></select></label><a href="#/trades">همه معاملات</a></div><div data-overview-trade-cards class="s32-trade-cards" aria-live="polite">در حال دریافت…</div></article>
   </div>
   <div class="s24-grid s24-overview-grid">
     <article class="s24-panel">
@@ -167,4 +167,4 @@
 </div>
 <form class="s24-csrf" aria-hidden="true">{% csrf_token %}</form>
 {% endblock %}
-{% block extra_scripts %}{{ block.super }}<script src="{% static 'js/spot-chart.js' %}" defer></script><script src="{% static 'js/stage24-rebuild.js' %}" defer></script>{% endblock %}
+{% block extra_scripts %}{{ block.super }}<script src="{% static 'vendor/gsap-3.13.0.min.js' %}" defer></script><script src="{% static 'js/spot-chart.js' %}" defer></script><script src="{% static 'js/stage24-rebuild.js' %}" defer></script>{% endblock %}

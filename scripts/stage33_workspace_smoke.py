@@ -31,7 +31,9 @@ def run():
 
     with sync_playwright() as browser_api:
         browser = browser_api.chromium.launch()
-        page = browser.new_page(viewport={"width": 1440, "height": 950}, reduced_motion="no-preference")
+        page = browser.new_page(
+            viewport={"width": 1440, "height": 950}, reduced_motion="no-preference"
+        )
 
         def respond(route):
             nonlocal calls
@@ -162,7 +164,7 @@ def run():
         for width in (375, 768, 1440):
             page.set_viewport_size({"width": width, "height": 900})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
-            assert page.evaluate(
+            geometry_ok = page.evaluate(
                 """() => {
                     const aside = document.querySelector('.s24-sidebar').getBoundingClientRect();
                     const main = document.querySelector('.s24-workspace').getBoundingClientRect();
@@ -173,7 +175,8 @@ def run():
                     return Math.abs(aside.width - 232) <= 1 &&
                         Math.abs(aside.left - main.right) <= 1;
                 }"""
-            ), width
+            )
+            assert geometry_ok, width
         # Paper details can contain full precision quantities and unbroken event IDs.
         page.set_viewport_size({"width": 375, "height": 900})
         page.evaluate(

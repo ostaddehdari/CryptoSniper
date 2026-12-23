@@ -162,7 +162,27 @@ def run():
         for width in (375, 768, 1440):
             page.set_viewport_size({"width": width, "height": 900})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        # Paper details can contain full precision quantities and unbroken event IDs.
         page.set_viewport_size({"width": 375, "height": 900})
+        page.evaluate(
+            """() => {
+                const grid = document.createElement('section');
+                grid.id = 'detail-width-fixture';
+                grid.className = 's24-page';
+                grid.innerHTML = '<div class="s24-grid s24-trades-focus">' +
+                    '<article class="s24-panel"><div class="s24-detail-facts">' +
+                    '<div class="s24-fact"><strong>' + '1'.repeat(80) + '</strong></div>' +
+                    '<div class="s24-fact"><small>' + 'x'.repeat(140) + '</small></div></div>' +
+                    '<div class="s24-table-scroll"><table class="s24-table">' +
+                    '<tbody><tr><td>Exact quantity</td><td>' + '9'.repeat(60) +
+                    '</td></tr></tbody></table></div></article></div>';
+                document.querySelector('.s24-workspace').appendChild(grid);
+            }"""
+        )
+        for width in (320, 375):
+            page.set_viewport_size({"width": width, "height": 900})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        page.evaluate("document.querySelector('#detail-width-fixture').remove()")
         page.locator("[data-shell-nav-toggle]").click()
         assert page.locator(".s24-sidebar").is_hidden()
         page.locator("[data-shell-nav-toggle]").click()

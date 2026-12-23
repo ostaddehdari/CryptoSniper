@@ -231,3 +231,20 @@
 @media(prefers-reduced-motion:reduce){
   .s24-shell *, .s24-shell *::before, .s24-shell *::after{animation-duration:.001ms!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
 }
+
+/* Legacy detail grids: the document must never widen for exact quantities, IDs or events.
+   Tables retain their own horizontal scroll; financial values are not truncated. */
+.s24-fact,.s24-trade-detail,.s24-detail-facts>*,
+.s24-trade-levels>*,.s24-grid>*,.s24-panel-head>*{min-width:0}
+.s24-detail-facts,.s24-trade-levels{grid-template-columns:repeat(2,minmax(0,1fr))}
+.s24-fact strong,.s24-fact small,.s24-overview-number,.s24-trade-detail,
+.s24-panel-head strong,.s24-panel-head h2,.s24-section-head h1{overflow-wrap:anywhere}
+.s24-panel-head{flex-wrap:wrap}
+.s24-table-scroll{width:100%;max-width:100%;min-width:0;overflow-x:auto}
+@media(max-width:1180px){
+  .s24-inbox-focus,.s24-trades-focus,.s24-newtrade-grid{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:760px){
+  .s24-grid,.s24-overview-grid{grid-template-columns:minmax(0,1fr)}
+  .s24-section-head{grid-template-columns:minmax(0,1fr)}
+}

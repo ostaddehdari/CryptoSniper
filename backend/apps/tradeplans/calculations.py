@@ -3,9 +3,10 @@
 from datetime import timedelta
 from decimal import Decimal
 
-from apps.exchanges.models import BalanceSnapshot
 from django.core.exceptions import ValidationError
 from django.utils import timezone
+
+from apps.exchanges.models import BalanceSnapshot
 
 from .fixed_loss_math import quantity_for_capital
 

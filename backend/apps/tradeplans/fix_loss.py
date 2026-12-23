@@ -4,6 +4,14 @@ import json
 from datetime import timedelta
 from decimal import Decimal, localcontext
 
+from django import forms
+from django.core.exceptions import ValidationError
+from django.db.models import Sum
+from django.http import JsonResponse
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_POST
+
 from apps.accounts.security import session_api_required
 from apps.exchanges.models import (
     BalanceSnapshot,
@@ -12,13 +20,6 @@ from apps.exchanges.models import (
     UserExchangeAccount,
 )
 from apps.trading.models import CapitalReservation
-from django import forms
-from django.core.exceptions import ValidationError
-from django.db.models import Sum
-from django.http import JsonResponse
-from django.utils import timezone
-from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_POST
 
 from .fixed_loss_math import historical_notional, size_fixed_loss
 

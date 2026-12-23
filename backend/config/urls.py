@@ -9,7 +9,7 @@ from apps.marketdata import views as market_views
 from apps.marketdata import watchlists as watchlist_views
 from apps.operations import views as operation_views
 from apps.portfolio import api_stage24 as portfolio_stage24_views
-from apps.portfolio import external_views
+from apps.portfolio import external_views, open_cards
 from apps.portfolio import views as portfolio_views
 from apps.reports import views as report_views
 from apps.signals import views as inbox_views
@@ -148,6 +148,7 @@ urlpatterns = [
     path("paper/risk/", paper_risk_views.paper_risk, name="paper-risk"),
     path("api/v1/paper/trades/", paper_views.api_trades, name="api-paper-trades"),
     path("api/v1/trades/", portfolio_stage24_views.api_trades, name="api-stage24-trades"),
+    path("api/v1/dashboard/open-cards/", open_cards.api_open_cards, name="api-open-cards"),
     path(
         "api/v1/trades/archive/",
         portfolio_stage24_views.api_archive_trade,

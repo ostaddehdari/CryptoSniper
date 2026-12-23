@@ -108,12 +108,58 @@
     }
   }
 
+
+  let openCardsBusy = false;
+  let lastOpenCards = 0;
+  function sparkline(history) {
+    const values = (history?.points || []).map(point => Number(point.price));
+    if (values.length < 2 || values.some(value => !Number.isFinite(value) || value <= 0))
+      return '<small class="s24-muted">تاریخچه موجود نیست</small>';
+    const low = Math.min(...values), high = Math.max(...values), span = high-low;
+    const positions = values.map((value, i) => {
+      const y = span ? 42 - 38 * (value - low) / span : 23;
+      return (2 + i * 156 / (values.length - 1)).toFixed(2) + "," + y.toFixed(2);
+    }).join(" ");
+    return '<svg viewBox="0 0 160 46" role="img" aria-label="تاریخچه '+esc(history.interval)+'" class="s32-sparkline"><polyline points="'+positions+'" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
+  }
+  function renderOpenCard(card) {
+    const quote = card.quote, unit = esc(card.unit || ""), pnl = card.gross_pnl;
+    const label = card.kind === "paper" ? "Paper" : card.origin_label;
+    const tp = (card.targets || []).map(t => '<span class="s32-target">TP'+esc(t.slot)+(t.slot===4?' (قدیمی)':'')+' · '+n(t.price)+' · '+esc(({waiting:"منتظر",partial:"بخشی اجرا شد",filled:"تکمیل",cancelled:"لغو",unverified:"تأیید نشده"})[t.state] || t.state)+'</span>').join("");
+    return '<article class="s32-trade-card"><header><strong dir="ltr">'+esc(card.symbol)+'</strong><small>'+esc(card.account_label)+' · '+esc(card.exchange)+'</small></header><small>'+esc(label)+' · '+esc(card.state_label || card.state)+'</small>'+
+      sparkline(card.sparkline)+'<dl><div><dt>ورود</dt><dd>'+n(card.position_entry || card.entry)+' '+unit+'</dd></div><div><dt>قیمت '+(quote?.stale?"قدیمی":"فعلی")+'</dt><dd>'+n(quote?.price)+' '+unit+'</dd></div><div><dt>سود و زیان ناخالص</dt><dd class="'+(pnl!==null?(Number(pnl)>=0?"s32-up":"s32-down"):"")+'">'+(pnl===null?"—":n(pnl)+" "+unit)+'</dd></div><div><dt>کارمزد</dt><dd>نامعلوم</dd></div><div><dt>SL</dt><dd>'+n(card.stop_loss)+' '+unit+'</dd></div><div><dt>فاصله SL</dt><dd>'+ (card.stop_distance_percent===null?"—":n(card.stop_distance_percent)+"%")+'</dd></div></dl>'+
+      '<div class="s32-targets">'+(tp || '<small>اهداف ثبت‌شده ندارد</small>')+'</div><small>'+esc(card.protection || "حفاظت تأیید نشده")+' · Trailing: '+esc(({active:"فعال در موتور",configured:"تنظیم‌شده",off:"خاموش"})[card.trailing] || "نامعلوم")+'</small><small>'+esc(quote?.observed_at ? faDate(quote.observed_at) : "بدون قیمت")+'</small></article>';
+  }
+  async function loadOpenCards() {
+    if (openCardsBusy || Date.now() - lastOpenCards < 10000) return;
+    const node = qs("[data-overview-trade-cards]");
+    if (!node) return;
+    lastOpenCards = Date.now();
+    openCardsBusy = true;
+    try {
+      const payload = await api(appPath("/api/v1/dashboard/open-cards/"));
+      const cards = payload.cards || [];
+      node.innerHTML = cards.length ? cards.map(renderOpenCard).join("") : '<p class="s24-muted">معامله باز ثبت نشده است.</p>';
+    } catch (_) {
+      node.textContent = "اطلاعات معاملات باز در دسترس نیست.";
+    } finally { openCardsBusy = false; }
+  }
+  function renderCompactAccounts(accounts) {
+    const node = qs("[data-overview-compact-accounts]");
+    if (!node) return;
+    node.innerHTML = (accounts || []).map(account => {
+      const balance = account.balances?.find(b => b.wallet === "spot" && b.asset === "USDT");
+      return '<div class="s32-account-row"><div><strong>'+esc(account.label || account.id)+'</strong><small>'+esc(account.exchange)+' · '+esc(account.environment)+'</small></div><div><strong dir="ltr">'+(balance && !balance.stale?n(balance.available)+" USDT":"—")+'</strong><small>تتر آزاد Spot</small></div></div>';
+    }).join("") || '<p class="s24-muted">حسابی موجود نیست.</p>';
+  }
   let overviewBusy = false;
   async function loadOverview() {
+    loadOpenCards();
     if (overviewBusy) return;
     overviewBusy = true;
     try {
       const payload = await api(appPath("/api/v1/dashboard/"));
+      renderCompactAccounts(payload.accounts);
       const openNode = qs("[data-overview-open]");
       const todayNode = qs("[data-overview-today]");
       const signalsNode = qs("[data-overview-signals]");
@@ -128,6 +174,8 @@
         ? `${payload.usdt_unknown} حساب با موجودی نامعلوم یا قدیمی` : "موجودی آزاد Spot";
     } catch (error) {
       qs("[data-overview-usdt-status]").textContent = error.message;
+      const accounts = qs("[data-overview-compact-accounts]");
+      if (accounts) accounts.textContent = "موجودی در دسترس نیست.";
     } finally { overviewBusy = false; }
   }
 

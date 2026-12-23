@@ -201,6 +201,9 @@ def api_dashboard(request):
             "accounts": [
                 {
                     "id": c["account"].pk,
+                    "label": c["account"].label,
+                    "exchange": c["account"].exchange.code,
+                    "environment": c["account"].environment,
                     "base_currency": c["base_currency"],
                     "known_valuation": c["valuation"],
                     "known_available_valuation": c["available_valuation"],

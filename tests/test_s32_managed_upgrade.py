@@ -10,7 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "scripts/cryptosniper-stage24-rebuild-run.sh"
 DEPLOYED_SOURCE = "c5c60f0a1125a2ddd850e3183e76940a1f5a668a"
-CURRENT_SOURCE = "1384d21ed8a6917edc72c48b614080a0df69ce0f"
+USDT_SOURCE = "1384d21ed8a6917edc72c48b614080a0df69ce0f"
+CURRENT_SOURCE = "e07912e114845837f19559d69cf4e2dc76bffe90"
 
 
 def test_current_srun_source_is_allowed_but_unknown_source_is_not(tmp_path):
@@ -32,7 +33,12 @@ def test_current_srun_source_is_allowed_but_unknown_source_is_not(tmp_path):
         "CONFIG_DIR": str(tmp_path),
         "SOURCE_COMMIT": "a" * 40,
     }
-    for pin, expected in ((DEPLOYED_SOURCE, 0), (CURRENT_SOURCE, 0), ("b" * 40, 1)):
+    for pin, expected in (
+        (DEPLOYED_SOURCE, 0),
+        (USDT_SOURCE, 0),
+        (CURRENT_SOURCE, 0),
+        ("b" * 40, 1),
+    ):
         (tmp_path / "install.json").write_text(json.dumps({**config, "SOURCE_COMMIT": pin}))
         result = subprocess.run(
             [sys.executable, "-c", code],

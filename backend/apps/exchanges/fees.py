@@ -325,10 +325,9 @@ def refresh_provider_fee(account, market, *, confirm_v3=False):
             code="fee_contract_unavailable",
         )
     credentials = get_account_credentials(account)
-    v3_connected = (
-        credentials.get("api_version") == "v3"
-        and "lbank_v3_read_only" in account.permissions.get("notes", [])
-    )
+    v3_connected = credentials.get(
+        "api_version"
+    ) == "v3" and "lbank_v3_read_only" in account.permissions.get("notes", [])
     if (
         not confirm_v3
         and not v3_connected

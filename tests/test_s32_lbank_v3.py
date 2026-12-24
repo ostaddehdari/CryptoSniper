@@ -247,3 +247,67 @@ def test_provider_error_is_sanitized_and_not_retried(code, expected):
     assert exc.value.code == expected
     assert "sensitive" not in str(exc.value)
     assert len(transport.calls) == 1
+
+
+def test_v3_connection_uses_new_host_and_does_not_infer_trading_permissions():
+    from apps.exchanges.adapters import UnsupportedOperationError
+    from apps.exchanges.lbank import LbankAdapter
+
+    wallet = envelope(
+        {
+            "currencyWalletList": [
+                {
+                    "currency": "USDT",
+                    "walletBalance": "10",
+                    "availableBalance": "8",
+                    "assetFrozenAmount": "2",
+                    "equity": "10",
+                },
+                {
+                    "currency": "BTC",
+                    "walletBalance": "1",
+                    "availableBalance": "10",
+                    "assetFrozenAmount": "0",
+                    "equity": "1",
+                },
+            ]
+        }
+    )
+    symbols = envelope(
+        {
+            "list": [
+                {
+                    "category": "spot",
+                    "symbol": "btc_usdt",
+                    "baseCoin": "BTC",
+                    "quoteCoin": "USDT",
+                    "status": "online",
+                    "minOrderQty": "0.0001",
+                    "maxOrderQty": "10",
+                    "minOrderAmount": "5",
+                    "quantityPrecision": "0.0001",
+                    "pricePrecision": "0.01",
+                }
+            ]
+        }
+    )
+    transport = FakeTransport([wallet, symbols, wallet])
+    adapter = LbankAdapter(
+        credentials={"api_key": "fixture-key", "api_secret": "fixture-secret", "api_version": "v3"},
+        environment="live",
+        transport=transport,
+    )
+    report = adapter.validate_credentials()
+    assert report.can_read and not report.safe_for_trading
+    assert report.can_withdraw is None and "lbank_v3_read_only" in report.notes
+    market = adapter.fetch_markets()[0]
+    assert market.symbol == "BTC/USDT" and market.price_step == Decimal("0.01")
+    assert market.taker_fee is None
+    rows = adapter.fetch_balance()
+    assert len(rows) == 1 and rows[0].asset == "USDT"
+    assert rows[0].free == Decimal("8") and rows[0].locked == Decimal("2")
+    assert all(call[1].startswith("https://openapi.lbank.com/") for call in transport.calls)
+    assert "ex-api-key" not in transport.calls[1][2]["headers"]
+    with pytest.raises(UnsupportedOperationError, match="no_v2_signed_fallback"):
+        adapter._request("POST", "/v2/supplement/user_info_account.do", signed=True)
+    assert len(transport.calls) == 3

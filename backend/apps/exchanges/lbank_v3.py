@@ -16,7 +16,14 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from urllib.parse import urlencode
 
-from .adapters import AuthenticationError, InvalidProviderResponse, Order, OrderStatus
+from .adapters import (
+    AuthenticationError,
+    Balance,
+    InvalidProviderResponse,
+    Market,
+    Order,
+    OrderStatus,
+)
 from .spot_base import JsonHttpTransport, canonical_symbol, decimal, observed_at
 
 HOST = "https://openapi.lbank.com"
@@ -26,6 +33,7 @@ DETAIL = "/api/v3/order/user/his/detail"
 CURRENT = "/api/v3/order/realtime"
 FEE = "/api/v3/account/fee-rate"
 WALLET = "/api/v3/account/wallet-balance"
+SYMBOLS = "/api/v3/market/symbols"
 READ_ROUTES = frozenset({("GET", CURRENT), ("GET", FEE), ("GET", WALLET), ("POST", DETAIL)})
 SYMBOL = re.compile(r"[A-Z0-9]{1,24}/[A-Z0-9]{1,12}")
 IDENTIFIER = re.compile(r"[A-Za-z0-9_.:-]+")
@@ -229,6 +237,60 @@ def read_order(item):
     )
 
 
+def _optional_market_positive(value):
+    if value is None or value == "" or value == "0":
+        return None
+    return _positive(value)
+
+
+def read_spot_markets(transport, *, clock=time.time_ns):
+    """Public V3 Spot catalog, with no API key or signed V2 fallback."""
+    payload = transport.request(
+        "POST",
+        HOST + SYMBOLS,
+        headers={
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "ex-timestamp": str(clock()),
+        },
+        body=json.dumps({"category": "spot"}, separators=(",", ":")).encode(),
+        timeout=10,
+    )
+    rows = unwrap(payload).get("list")
+    if not isinstance(rows, list) or not rows:
+        raise InvalidProviderResponse("lbank_v3_markets_invalid")
+    markets, seen = [], set()
+    for row in rows:
+        if not isinstance(row, dict) or row.get("category") != "spot":
+            raise InvalidProviderResponse("lbank_v3_market_category_invalid")
+        symbol = _received_symbol(row.get("symbol"))
+        base, quote = symbol.split("/")
+        if (
+            symbol in seen
+            or str(row.get("baseCoin", "")).upper() != base
+            or str(row.get("quoteCoin", "")).upper() != quote
+            or row.get("status") not in {"online", "offline"}
+        ):
+            raise InvalidProviderResponse("lbank_v3_market_identity_invalid")
+        seen.add(symbol)
+        markets.append(
+            Market(
+                symbol=symbol,
+                base_asset=base,
+                quote_asset=quote,
+                market_type="spot",
+                min_amount=_optional_market_positive(row.get("minOrderQty")),
+                max_amount=_optional_market_positive(row.get("maxOrderQty")),
+                min_notional=_optional_market_positive(row.get("minOrderAmount")),
+                amount_step=_optional_market_positive(row.get("quantityPrecision")),
+                price_step=_optional_market_positive(row.get("pricePrecision")),
+                active=row["status"] == "online",
+                metadata={"provider_symbol": row["symbol"], "api_version": "v3"},
+            )
+        )
+    return markets
+
+
 class LbankV3Client:
     def __init__(self, credentials, *, transport=None, clock=None, nonce=None):
         self._key = credentials.get("api_key", "")
@@ -347,14 +409,39 @@ class LbankV3Client:
             cursor = next_cursor
         raise InvalidProviderResponse("lbank_v3_page_limit_exceeded")
 
-    def probe_read_only(self, symbol):
-        """Authenticated reads; no scopes inferred or balance/order details exposed."""
+    def wallet_rows(self):
         wallet = self._read("GET", WALLET, {"category": "spot"})
         rows = wallet.get("currencyWalletList")
         if not isinstance(rows, list) or any(
             not isinstance(row, dict) or not isinstance(row.get("currency"), str) for row in rows
         ):
             raise InvalidProviderResponse("lbank_v3_wallet_schema_invalid")
+        return rows
+
+    def spot_balances(self, rows=None):
+        """Accept only cash-consistent per-asset rows, not cross-margin contributions."""
+        balances, seen = [], set()
+        for row in self.wallet_rows() if rows is None else rows:
+            asset = row["currency"].upper()
+            if not re.fullmatch(r"[A-Z0-9]{1,24}", asset) or asset in seen:
+                raise InvalidProviderResponse("lbank_v3_balance_identity_invalid")
+            seen.add(asset)
+            try:
+                cash = _nonnegative(row.get("walletBalance"))
+                free = _nonnegative(row.get("availableBalance"))
+                locked = _nonnegative(row.get("assetFrozenAmount"))
+                equity = _nonnegative(row.get("equity"))
+            except InvalidProviderResponse:
+                continue
+            # V3 availableBalance may include other assets' margin contributions.
+            # Do not manufacture Spot inventory if cash/equity do not reconcile.
+            if cash == equity == free + locked:
+                balances.append(Balance(asset, free, locked))
+        return balances
+
+    def probe_read_only(self, symbol):
+        """Authenticated reads; no scopes inferred or balance/order details exposed."""
+        self.wallet_rows()
         self.fee_rate(symbol)
         self.fetch_open_orders(symbol)
         return {

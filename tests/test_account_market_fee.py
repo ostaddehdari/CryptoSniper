@@ -282,3 +282,107 @@ def test_nobitex_signed_profile_refresh_persists_selected_market(
     assert require_fee(account, market, for_execution=True).taker_fee == D("0.0013")
     assert ManualTradeForm(owner, payload(account, market)).is_valid()
     assert not LiveSpotOrder.objects.filter(account=account).exists()
+
+
+@pytest.mark.django_db
+def test_nobitex_quote_family_reuses_actual_rate_without_extending_freshness(django_user_model):
+    from apps.exchanges.adapters import Market
+    from apps.exchanges.services import _persist_markets
+
+    account, first = _live_account(django_user_model.objects.create_user(username="fee-family"))
+    _persist_markets(
+        account.exchange,
+        [
+            Market(symbol="ETH/USDT", base_asset="ETH", quote_asset="USDT", market_type="spot"),
+            Market(symbol="BTC/IRT", base_asset="BTC", quote_asset="IRT", market_type="spot"),
+        ],
+        timezone.now(),
+    )
+    sibling = account.exchange.markets.get(symbol="ETH/USDT")
+    fiat = account.exchange.markets.get(symbol="BTC/IRT")
+    original = require_fee(account, first, for_execution=True)
+    assert require_fee(account, sibling, for_execution=True) == original
+    with pytest.raises(FeeUnavailable):
+        require_fee(account, fiat, for_execution=True)
+    second, _ = _live_account(django_user_model.objects.create_user(username="fee-family-other"))
+    store_fee(second, first, maker=D("0.002"), taker=D("0.003"), source="nobitex_api")
+    assert require_fee(second, sibling, for_execution=True).taker_fee == D("0.003")
+    AccountMarketFee.objects.filter(account=account).update(
+        observed_at=timezone.now() - timedelta(minutes=16)
+    )
+    with pytest.raises(FeeUnavailable):
+        require_fee(account, sibling, for_execution=True)
+
+
+@pytest.mark.django_db
+def test_api_draft_refreshes_missing_nobitex_rate_and_keeps_idempotency(
+    client, django_user_model, monkeypatch
+):
+    from django.core.cache import cache
+
+    from apps.exchanges.fees import refresh_cache_key
+
+    owner = django_user_model.objects.create_user(username="fee-draft-refresh")
+    account, market = _live_account(owner)
+    AccountMarketFee.objects.filter(account=account).delete()
+    cache.delete(refresh_cache_key(account, market))
+    calls = []
+
+    def read(self, quote):
+        calls.append(quote)
+        return D("0.001"), D("0.0013")
+
+    monkeypatch.setattr("apps.exchanges.nobitex.NobitexAdapter.fetch_account_fee", read)
+    client.force_login(owner)
+    body = payload(account, market)
+    response = client.post(reverse("api-manual-create"), body, content_type="application/json")
+    assert response.status_code == 201, response.content
+    assert calls == ["USDT"]
+    assert require_fee(account, market, for_execution=True).taker_fee == D("0.0013")
+    AccountMarketFee.objects.filter(account=account).delete()
+    replay = client.post(reverse("api-manual-create"), body, content_type="application/json")
+    assert replay.status_code == 200 and calls == ["USDT"]
+    assert replay.json()["plan"]["id"] == response.json()["plan"]["id"]
+    assert not LiveSpotOrder.objects.filter(account=account).exists()
+
+
+@pytest.mark.django_db
+def test_explicit_lbank_v3_connection_auto_authorizes_read_only_fee(django_user_model, monkeypatch):
+    from apps.exchanges.adapters import Market
+    from apps.exchanges.forms import ExchangeConnectionForm
+    from apps.exchanges.models import Exchange
+    from apps.exchanges.security import get_account_credentials
+    from apps.exchanges.services import _persist_markets
+
+    owner = django_user_model.objects.create_user(username="fee-lbank-v3-form")
+    exchange = Exchange.objects.get(adapter_code="lbank")
+    form = ExchangeConnectionForm(
+        owner,
+        {
+            "exchange": exchange.pk,
+            "api_key": "fixture",
+            "api_secret": "fixture",
+            "lbank_api_version": "v3",
+        },
+    )
+    assert form.is_valid(), form.errors
+    account = form.save()
+    assert get_account_credentials(account)["api_version"] == "v3"
+    account.status = "connected"
+    account.permissions = {"can_read": True, "notes": ["lbank_v3_read_only"]}
+    account.save()
+    _persist_markets(
+        exchange,
+        [Market(symbol="BTC/USDT", base_asset="BTC", quote_asset="USDT", market_type="spot")],
+        timezone.now(),
+    )
+    market = exchange.markets.get(symbol="BTC/USDT")
+    assert fee_status(account, market)["refresh_authorized"]
+    monkeypatch.setattr(
+        "apps.exchanges.lbank_v3.LbankV3Client.fee_rate",
+        lambda self, symbol: (D("0.001"), D("0.002")),
+    )
+    refresh_provider_fee(account, market)
+    assert require_fee(account, market, for_execution=True).taker_fee == D("0.002")
+    assert not account.trading_enabled
+    assert not LiveSpotOrder.objects.filter(account=account).exists()

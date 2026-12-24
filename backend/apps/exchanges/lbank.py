@@ -22,12 +22,24 @@ class LbankAdapter(SpotAdapterBase):
     code = "lbank"
     base_url = "https://api.lbank.info"
 
+    @property
+    def uses_v3(self):
+        return self.credentials.get("api_version") == "v3"
+
+    def _v3_client(self):
+        self._endpoint()  # Reject unsupported sandbox before any provider read.
+        from .lbank_v3 import LbankV3Client
+
+        return LbankV3Client(self.credentials, transport=self.transport)
+
     @staticmethod
     def _provider_symbol(symbol):
         return str(symbol).replace("/", "_").lower()
 
     def _request(self, method, path, params=None, signed=False):
         self._endpoint()
+        if signed and self.uses_v3:
+            raise UnsupportedOperationError("lbank_v3_no_v2_signed_fallback")
         params = dict(params or {})
         headers = {"Accept": "application/json", "User-Agent": "CryptoSniper/0.21"}
         if signed:
@@ -62,6 +74,18 @@ class LbankAdapter(SpotAdapterBase):
         return payload.get("data", payload) if isinstance(payload, dict) else payload
 
     def validate_credentials(self):
+        if self.uses_v3:
+            # Read authentication and wallet schema do not prove trade/withdraw scope.
+            self._v3_client().wallet_rows()
+            return PermissionReport(
+                can_read=True,
+                can_trade_spot=False,
+                can_trade_margin=False,
+                can_withdraw=None,
+                ip_restricted=None,
+                account_reference="lbank-v3-read-only",
+                notes=("lbank_v3_read_only", "lbank_v3_cash_consistency_required"),
+            )
         payload = self._request("POST", "/v2/supplement/api_Restrictions.do", signed=True)
         if not isinstance(payload, dict):
             raise InvalidProviderResponse("lbank_invalid_permissions")
@@ -78,10 +102,17 @@ class LbankAdapter(SpotAdapterBase):
         )
 
     def fetch_balance(self):
+        if self.uses_v3:
+            return self._v3_client().spot_balances()
         payload = self._request("POST", "/v2/supplement/user_info_account.do", signed=True)
         return self._balance_rows(payload.get("balances", []))
 
     def fetch_markets(self):
+        if self.uses_v3:
+            self._endpoint()
+            from .lbank_v3 import read_spot_markets
+
+            return read_spot_markets(self.transport)
         payload = self._request("GET", "/v2/accuracy.do")
         rows = payload if isinstance(payload, list) else payload.get("data", [])
         markets = []

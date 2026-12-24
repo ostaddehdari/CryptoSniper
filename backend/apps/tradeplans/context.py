@@ -18,6 +18,7 @@ from apps.exchanges.fees import (
     OWNER_SOURCE,
     FeeUnavailable,
     fee_status,
+    refresh_cache_key,
     refresh_provider_fee,
     store_fee,
 )
@@ -169,7 +170,7 @@ def manual_fee(request):
                 source=OWNER_SOURCE,
             )
         elif action == "refresh":
-            key = f"account-fee-refresh:{account.pk}"
+            key = refresh_cache_key(account, market)
             if not cache.add(key, 1, timeout=30):
                 return JsonResponse({"error": "کمی صبر کنید و دوباره تلاش کنید."}, status=429)
             refresh_provider_fee(

@@ -13,6 +13,7 @@ from kombu.exceptions import OperationalError
 from apps.accounts.audit import record_audit
 from apps.accounts.models import TradingPreferences
 from apps.accounts.security import session_api_required, step_up_required
+from apps.exchanges.fees import FeeUnavailable, ensure_preview_fee
 from apps.exchanges.live_orders import queue_live_spot_order
 from apps.exchanges.models import UserExchangeAccount
 from apps.exchanges.tasks import live_spot_order
@@ -24,6 +25,22 @@ from .live_entry import entry_intent, signed_intent, verify_intent
 from .models import ScheduledSpotAction, TradePlan
 from .scheduling import cancel_schedule, parse_owner_time, schedule_open
 from .service import approve_plan, create_draft, update_draft
+
+
+def _create_with_fee_refresh(owner, data):
+    try:
+        return create_draft(owner, data)
+    except FeeUnavailable:
+        ensure_preview_fee(data["account"], data["market"])
+        return create_draft(owner, data)
+
+
+def _edit_with_fee_refresh(plan, data, revision):
+    try:
+        return update_draft(plan, data, revision)
+    except FeeUnavailable:
+        ensure_preview_fee(data["account"], data["market"])
+        return update_draft(plan, data, revision)
 
 
 def owned(user, pk):
@@ -127,10 +144,10 @@ def new_plan(request):
     )
     if request.method == "POST" and form.is_valid():
         try:
-            plan, _ = create_draft(request.user, form.cleaned_data)
+            plan, _ = _create_with_fee_refresh(request.user, form.cleaned_data)
             return redirect("manual-preview", pk=plan.pk)
         except (ValidationError, IntegrityError) as error:
-            form.add_error(None, str(error))
+            form.add_error(None, "؛ ".join(getattr(error, "messages", [str(error)])))
     return render(request, "tradeplans/form.html", _form_context(form, request))
 
 
@@ -168,7 +185,7 @@ def edit_plan(request, pk):
     if request.method == "POST" and form.is_valid():
         try:
             expected = int(request.POST.get("revision", "0"))
-            update_draft(plan, form.cleaned_data, expected)
+            _edit_with_fee_refresh(plan, form.cleaned_data, expected)
             return redirect("manual-preview", pk=pk)
         except (ValidationError, ValueError) as error:
             form.add_error(None, str(error))
@@ -322,10 +339,12 @@ def api_create(request):
         form = ManualTradeForm(request.user, body)
         if not form.is_valid():
             return JsonResponse({"errors": form.errors.get_json_data()}, status=422)
-        plan, created = create_draft(request.user, form.cleaned_data)
+        plan, created = _create_with_fee_refresh(request.user, form.cleaned_data)
         return JsonResponse(
             {"plan": _serialized(plan), "created": created}, status=201 if created else 200
         )
+    except FeeUnavailable as error:
+        return JsonResponse({"error": error.messages[0], "code": error.code}, status=422)
     except ValidationError as e:
         return JsonResponse({"error": str(e)}, status=422)
     except (ValueError, IntegrityError) as e:
@@ -367,8 +386,10 @@ def api_edit(request, pk):
         form = ManualTradeForm(request.user, payload)
         if not form.is_valid():
             return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
-        result = update_draft(plan, form.cleaned_data, revision)
+        result = _edit_with_fee_refresh(plan, form.cleaned_data, revision)
         return JsonResponse({"plan": _serialized(result)})
+    except FeeUnavailable as error:
+        return JsonResponse({"error": error.messages[0], "code": error.code}, status=422)
     except ValidationError as error:
         return JsonResponse({"error": str(error)}, status=422)
     except ValueError as error:

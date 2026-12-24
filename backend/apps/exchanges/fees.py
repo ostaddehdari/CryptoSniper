@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
-from django.core.exceptions import ValidationError
+from django.core.cache import cache
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import transaction
 from django.utils import timezone
 
@@ -88,6 +89,47 @@ def _fresh(row, account, now):
     ) and now - FEE_TTL <= row.observed_at <= now + timedelta(seconds=5)
 
 
+def _nobitex_family(market):
+    symbol = market.quote_asset.symbol
+    if symbol == "USDT":
+        return ("USDT",)
+    if symbol in {"IRT", "RLS", "IRR"}:
+        return ("IRT", "RLS", "IRR")
+    return ()
+
+
+def _nobitex_family_fee(account, market, now):
+    """An authenticated profile rate is scoped to account and quote family."""
+    family = _nobitex_family(market)
+    if not family or account.environment == "sandbox":
+        return None
+    row = (
+        AccountMarketFee.objects.filter(
+            account=account,
+            source="nobitex_api",
+            market__exchange_id=account.exchange_id,
+            market__market_type="spot",
+            market__active=True,
+            market__quote_asset__symbol__in=family,
+            credential_fingerprint=_fingerprint(account),
+            observed_at__gte=now - FEE_TTL,
+            observed_at__lte=now + timedelta(seconds=5),
+        )
+        .exclude(market=market)
+        .order_by("-observed_at", "-pk")
+        .first()
+    )
+    if row:
+        return FeeQuote(
+            _rate(row.maker_fee, taker=False),
+            _rate(row.taker_fee, taker=True),
+            row.source,
+            row.observed_at,
+            True,
+        )
+    return None
+
+
 def require_fee(account, market, *, for_execution=False, now=None):
     now = now or timezone.now()
     if account.exchange.adapter_code not in SCOPED_PROVIDERS:
@@ -108,6 +150,14 @@ def require_fee(account, market, *, for_execution=False, now=None):
     owner = rows.get(OWNER_SOURCE)
     for source, verified in ((provider_source, True), (OWNER_SOURCE, False)):
         row = rows.get(source)
+        if (
+            verified
+            and account.exchange.adapter_code == "nobitex"
+            and (row is None or not _fresh(row, account, now))
+        ):
+            family_fee = _nobitex_family_fee(account, market, now)
+            if family_fee:
+                return family_fee
         if (row is None or not _fresh(row, account, now)) or (for_execution and not verified):
             continue
         return FeeQuote(
@@ -122,6 +172,12 @@ def require_fee(account, market, *, for_execution=False, now=None):
             "نرخ ثبت‌شده توسط شما فقط برای پیش‌نمایش است؛ ارسال واقعی نیازمند نرخ تأییدشده API است.",
             code="fee_owner_preview_only",
         )
+    if account.exchange.adapter_code == "bitunix":
+        raise FeeUnavailable(
+            "API رسمی Spot بیت‌یونیکس نرخ اختصاصی حساب را برنمی‌گرداند؛ "
+            "نرخ فعلی را از حساب صرافی برای پیش‌نمایش ثبت کنید.",
+            code="fee_contract_unavailable",
+        )
     if provider or owner:
         raise FeeUnavailable(
             "نرخ کارمزد حساب منقضی یا اتصال تغییر کرده است؛ دوباره همگام کنید.",
@@ -133,36 +189,72 @@ def require_fee(account, market, *, for_execution=False, now=None):
     )
 
 
-def fee_status(account, market):
-    refresh_authorized = (
-        account.exchange.adapter_code == "nobitex" and market.market_type == "spot"
-    ) or (
-        account.exchange.adapter_code == "lbank"
-        and AccountMarketFee.objects.filter(
+def refresh_authorized(account, market):
+    if market.market_type != "spot":
+        return False
+    if account.exchange.adapter_code == "nobitex":
+        return account.environment != "sandbox" and bool(_nobitex_family(market))
+    return account.exchange.adapter_code == "lbank" and (
+        "lbank_v3_read_only" in account.permissions.get("notes", [])
+        or AccountMarketFee.objects.filter(
             account=account,
             market=market,
             source="lbank_v3",
             credential_fingerprint=_fingerprint(account),
         ).exists()
     )
+
+
+def refresh_cache_key(account, market):
+    # Nobitex profile covers both quote families, not individual trading pairs.
+    scope = _nobitex_family(market) if account.exchange.adapter_code == "nobitex" else ()
+    bucket = scope[0] if scope else market.pk
+    return f"account-fee-refresh:{account.pk}:{bucket}"
+
+
+def ensure_preview_fee(account, market):
+    """One authorized provider read on missing/stale preview; never dispatch orders."""
+    try:
+        return require_fee(account, market)
+    except FeeUnavailable as error:
+        if error.code not in {"fee_missing", "fee_stale"} or not refresh_authorized(
+            account, market
+        ):
+            raise
+    from .adapters import AdapterError
+
+    if not cache.add(refresh_cache_key(account, market), 1, timeout=30):
+        # A concurrent request may have populated the same family while we waited.
+        try:
+            return require_fee(account, market)
+        except FeeUnavailable as error:
+            raise FeeUnavailable(
+                "همگام‌سازی کارمزد در جریان است؛ چند لحظه صبر کنید.",
+                code="fee_refresh_busy",
+            ) from error
+    try:
+        refresh_provider_fee(account, market)
+    except (AdapterError, ImproperlyConfigured) as error:
+        raise FeeUnavailable(
+            "API کارمزد حساب پاسخ معتبر نداد؛ نرخ جدید ذخیره نشد.",
+            code="fee_provider_unavailable",
+        ) from error
+    return require_fee(account, market)
+
+
+def fee_status(account, market):
+    authorized = refresh_authorized(account, market)
     try:
         quote = require_fee(account, market)
     except FeeUnavailable as error:
-        message = error.messages[0]
-        if error.code in {"fee_missing", "fee_stale"}:
-            if account.exchange.adapter_code == "bitunix":
-                message = (
-                    "API رسمی Spot بیت‌یونیکس نرخ اختصاصی Maker/Taker را ارائه نکرده است؛ "
-                    "نرخ مشاهده‌شده در صرافی فقط برای پیش‌نمایش قابل ثبت است."
-                )
         return {
             "status": error.code,
-            "message": message,
+            "message": error.messages[0],
             "fee_verified": False,
-            "refresh_authorized": refresh_authorized,
+            "refresh_authorized": authorized,
         }
     return {
-        "refresh_authorized": refresh_authorized,
+        "refresh_authorized": authorized,
         **quote.payload(),
         "status": "provider_verified" if quote.verified else "estimate",
         "message": (
@@ -232,8 +324,14 @@ def refresh_provider_fee(account, market, *, confirm_v3=False):
             "نرخ حدسی ذخیره نمی‌شود.",
             code="fee_contract_unavailable",
         )
+    credentials = get_account_credentials(account)
+    v3_connected = (
+        credentials.get("api_version") == "v3"
+        and "lbank_v3_read_only" in account.permissions.get("notes", [])
+    )
     if (
         not confirm_v3
+        and not v3_connected
         and not AccountMarketFee.objects.filter(
             account=account,
             market=market,
@@ -247,5 +345,5 @@ def refresh_provider_fee(account, market, *, confirm_v3=False):
         )
     from .lbank_v3 import LbankV3Client
 
-    maker, taker = LbankV3Client(get_account_credentials(account)).fee_rate(market.symbol)
+    maker, taker = LbankV3Client(credentials).fee_rate(market.symbol)
     store_fee(account, market, maker=maker, taker=taker, source="lbank_v3")

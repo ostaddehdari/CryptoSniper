@@ -774,7 +774,8 @@
     updateNewTradeDistances();
   }
 
-  let feeGeneration = 0, feeAdapter = "", feeBusy = false, feeRefreshAuthorized = false;
+  let feeGeneration = 0, feeAdapter = "", feeRefreshAuthorized = false;
+  const feeRequests = new Map();
   function selectedFeeContext() {
     return {account: qs("[data-account-select]")?.value || "", market: String(state.market?.id || "")};
   }
@@ -793,6 +794,8 @@
     feeRefreshAuthorized = false;
     const button = qs("[data-refresh-fee]");
     if (button) button.disabled = true;
+    const save = qs("[data-save-owner-fee]");
+    if (save) save.disabled = false;
     const panel = qs("[data-owner-fee-panel]");
     if (panel) { panel.hidden = true; panel.open = false; }
     qs("[data-maker-percent]").value = "";
@@ -813,14 +816,15 @@
       qs("[data-owner-fee-panel]").hidden = !["nobitex", "bitunix", "lbank"].includes(feeAdapter);
       qs("[data-refresh-fee]").disabled = !["nobitex", "bitunix", "lbank"].includes(feeAdapter);
       renderFeeStatus(result.fee);
-      if (feeRefreshAuthorized && !result.fee?.fee_verified) changeFee("refresh");
+      if (feeRefreshAuthorized && !result.fee?.fee_verified) await changeFee("refresh");
     } catch (error) {
       if (generation === feeGeneration) qs("[data-account-fee-status]").textContent = error.message;
     }
   }
   async function changeFee(action) {
     const selection = selectedFeeContext(), generation = feeGeneration;
-    if (feeBusy || !selection.account || !selection.market) return;
+    if (!selection.account || !selection.market) return;
+    if (feeRequests.has(generation)) return feeRequests.get(generation);
     const body = {...selection, action};
     if (action === "owner_observed") {
       body.maker_percent = qs("[data-maker-percent]").value.trim();
@@ -834,10 +838,10 @@
       body.confirm_v3_read_only = window.confirm("آیا کلید این حساب، کلید LBank V3 است و اجازه دریافت فقط‌خواندنی کارمزد را می‌دهید؟");
       if (!body.confirm_v3_read_only) return;
     }
-    feeBusy = true;
     const refresh = qs("[data-refresh-fee]"), save = qs("[data-save-owner-fee]");
     refresh.disabled = save.disabled = true;
     qs("[data-account-fee-status]").textContent = "در حال ثبت یا دریافت کارمزد…";
+    const pending = (async () => {
     try {
       const result = await api(appPath("/api/v1/manual/fee/"), {method:"POST", body:JSON.stringify(body)});
       if (generation !== feeGeneration) return;
@@ -846,10 +850,15 @@
     } catch (error) {
       if (generation === feeGeneration) qs("[data-account-fee-status]").textContent = error.message;
     } finally {
-      feeBusy = false;
-      save.disabled = false;
-      if (generation === feeGeneration) refresh.disabled = false;
+      feeRequests.delete(generation);
+      if (generation === feeGeneration) {
+        save.disabled = false;
+        refresh.disabled = false;
+      }
     }
+    })();
+    feeRequests.set(generation, pending);
+    return pending;
   }
 
   let fixedLossGeneration = 0, fixedLossApplied = null, fixedLossSignature = "";
@@ -959,6 +968,12 @@
     const button=form.querySelector('[type="submit"]');button.disabled=true;
     status.textContent = "در حال ساخت برنامه معامله…";
     try {
+      const selectedGeneration = feeGeneration;
+      if (feeRequests.has(selectedGeneration)) {
+        status.textContent = "در حال تکمیل همگام‌سازی کارمزد…";
+        await feeRequests.get(selectedGeneration);
+      }
+      if (selectedGeneration !== feeGeneration) throw new Error("حساب یا بازار تغییر کرد؛ دوباره ثبت کنید.");
       if (fixedLossApplied) {
         const expected = fixedLossApplied;
         const fresh = await requestFixedLoss(fixedLossInputs());

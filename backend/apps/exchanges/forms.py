@@ -38,6 +38,14 @@ class ExchangeConnectionForm(forms.Form):
         required=False,
         widget=forms.Select(attrs={"class": "input"}),
     )
+    lbank_api_version = forms.ChoiceField(
+        label="نسخه کلید LBank (فقط برای LBank)",
+        choices=(("v3", "V3 · New Trading Engine"), ("v2", "V2 · Old Trading Engine")),
+        initial="v3",
+        required=False,
+        help_text="نسخه کلید را از API Management صرافی انتخاب کنید؛ V3 فعلاً فقط‌خواندنی است.",
+        widget=forms.Select(attrs={"class": "input"}),
+    )
     api_key = forms.CharField(
         label="API Key",
         max_length=1024,
@@ -119,6 +127,11 @@ class ExchangeConnectionForm(forms.Form):
                     else ""
                 ),
                 "passphrase": self.cleaned_data.get("passphrase", ""),
+                "api_version": (
+                    self.cleaned_data.get("lbank_api_version") or "v2"
+                    if exchange.adapter_code == "lbank"
+                    else ""
+                ),
             },
         )
         account.save()

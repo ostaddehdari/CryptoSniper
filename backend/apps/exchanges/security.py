@@ -59,6 +59,7 @@ class CredentialVault:
             "api_key",
             "api_secret",
             "auth_method",
+            "api_version",
             "passphrase",
             "no_withdrawal_confirmed",
             "ip_restricted_confirmed",
@@ -78,6 +79,11 @@ class CredentialVault:
                 raise ValidationError("روش احراز هویت نوبیتکس معتبر نیست.")
         elif "auth_method" in normalized:
             raise ValidationError("روش احراز هویت این صرافی معتبر نیست.")
+        if "api_version" in normalized and (
+            account.exchange.adapter_code != "lbank"
+            or normalized["api_version"] not in {"v2", "v3"}
+        ):
+            raise ValidationError("نسخه کلید API این صرافی معتبر نیست.")
         required = (
             {"api_key", "api_secret"}
             if account.exchange.adapter_code == "nobitex" and mode == "api_key"

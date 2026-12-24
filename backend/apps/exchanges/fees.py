@@ -221,8 +221,7 @@ def refresh_provider_fee(account, market, *, confirm_v3=False):
             maker, taker = adapter.fetch_account_fee(market.quote_asset.symbol)
         except InvalidProviderResponse as error:
             raise FeeUnavailable(
-                "پاسخ کارمزد نوبیتکس با قرارداد مستند Maker/Taker تطبیق نداشت؛ "
-                "نرخ جدید ذخیره نشد.",
+                "پاسخ کارمزد نوبیتکس با قرارداد مستند Maker/Taker تطبیق نداشت؛ نرخ جدید ذخیره نشد.",
                 code="fee_contract_unmatched",
             ) from error
         store_fee(account, market, maker=maker, taker=taker, source="nobitex_api")

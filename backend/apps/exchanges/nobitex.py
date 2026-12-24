@@ -26,7 +26,6 @@ from .adapters import (
 )
 from .spot_base import SpotAdapterBase, canonical_symbol, decimal, observed_at
 
-
 # The official Spot pricing table distinguishes IRR (Toman) and USDT and
 # Maker/Taker, in percent. These tuples are contract checks, NOT fallback
 # rates. We only normalize the four actual authenticated profile values

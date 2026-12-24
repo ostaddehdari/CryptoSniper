@@ -95,3 +95,31 @@ def test_header_view_reads_cache_only(client, django_user_model):
         assert set(payload["markets"]) == {"nobitex", "bitunix", "lbank"}
         assert payload["unavailable"] and payload["display_only"]
         legacy.assert_not_called()
+
+
+def test_lbank_incomplete_v3_falls_back_per_pair(monkeypatch):
+    cache.clear()
+    now = timezone.now()
+    stamp = str(int(now.timestamp() * 1000))
+    seen = []
+
+    def get_adapter(code, **kwargs):
+        def ticker(symbol):
+            seen.append((code, symbol))
+            return Ticker(symbol, Decimal("105"), now, False)
+
+        return SimpleNamespace(fetch_ticker=ticker)
+
+    monkeypatch.setattr("apps.marketdata.header_markets.get_adapter", get_adapter)
+    with patch("apps.marketdata.header_markets.JsonHttpTransport") as transport:
+        transport.return_value.request.return_value = {
+            "code": 200,
+            "data": {"list": [{"symbol": "BTCUSDT", "ts": stamp, "lastPrice": "101"}]},
+        }
+        assert refresh_header_markets() == 6
+    snap = header_snapshot()
+    assert snap["markets"]["lbank"]["BTC/USDT"]["price"] == "101"
+    assert snap["markets"]["lbank"]["ETH/USDT"]["price"] == "105"
+    assert ("lbank", "BTC/USDT") not in seen
+    assert ("lbank", "ETH/USDT") in seen
+    assert not snap["stale"]

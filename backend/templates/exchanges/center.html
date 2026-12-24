@@ -8,7 +8,6 @@
 
   <div class="s24-overview-cards">
     <article class="s24-panel"><span class="s24-overview-label">اتصال‌های ثبت‌شده</span><strong class="s24-overview-number">{{ accounts|length }}</strong></article>
-    <article class="s24-panel"><span class="s24-overview-label">صرافی‌های پشتیبانی‌شده</span><strong class="s24-overview-number">{{ catalog|length }}</strong></article>
     <article class="s24-panel"><span class="s24-overview-label">حالت اجرای پیش‌فرض</span><strong class="s24-overview-number" style="font-size:16px">PAPER</strong></article>
   </div>
 
@@ -17,16 +16,17 @@
     {% if accounts %}
     <div class="s24-card-grid">
       {% for account in accounts %}
-      <a class="s24-card" href="{% url 'exchange-account-detail' account.pk %}">
+      <article class="s24-card">
         <div class="s24-card-head">
-          <div><div class="s24-card-title">{{ account.exchange.name }}</div><div class="s24-card-sub">{{ account.label }} · {{ account.get_environment_display }}</div></div>
+          <div><a class="s24-card-title" href="{% url 'exchange-account-detail' account.pk %}">{{ account.exchange.name }}</a><div class="s24-card-sub">{{ account.label }} · {{ account.get_environment_display }}</div></div>
           <span class="s24-card-badge">{{ account.get_status_display }}</span>
         </div>
         <div class="s24-detail-facts" style="margin-top:12px">
           <div class="s24-fact"><span>مجوز خواندن</span><strong>{% if account.permissions.can_read %}فعال{% else %}نامشخص{% endif %}</strong></div>
           <div class="s24-fact"><span>آخرین Sync</span><strong>{% if account.last_sync_at %}{{ account.last_sync_at|date:'Y/m/d H:i' }}{% else %}—{% endif %}</strong></div>
         </div>
-      </a>
+        <div class="s24-actions" style="margin-top:12px"><a class="s24-button" href="{% url 'exchange-account-detail' account.pk %}">جزئیات اتصال</a><form method="post" action="{% url 'exchange-account-sync' account.pk %}">{% csrf_token %}<button type="submit" class="s24-button ghost">↻ همگام‌سازی حساب</button></form></div>
+      </article>
       {% endfor %}
     </div>
     {% else %}
@@ -34,11 +34,5 @@
     {% endif %}
   </div>
 
-  <div class="s24-panel s24-list-panel">
-    <div class="s24-panel-head"><strong>کاتالوگ اتصال</strong><span class="s24-muted">Spot / Margin · بدون Futures</span></div>
-    <div class="s24-table-scroll"><table class="s24-table"><thead><tr><th>صرافی</th><th>Spot</th><th>Margin</th><th>وضعیت</th></tr></thead><tbody>
-      {% for exchange in catalog %}<tr><td><strong>{{ exchange.name }}</strong><br><small>{{ exchange.code }}</small></td><td>{% if exchange.spot_supported %}✓{% else %}—{% endif %}</td><td>{% if exchange.margin_supported %}✓{% else %}—{% endif %}</td><td><span class="s24-status">{% if exchange.code == 'simulator' %}Simulator{% else %}API{% endif %}</span></td></tr>{% endfor %}
-    </tbody></table></div>
-  </div>
 </section>
 {% endblock %}

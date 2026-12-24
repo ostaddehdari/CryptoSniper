@@ -243,6 +243,11 @@ CELERY_BEAT_SCHEDULE["connected-btc-quotes"] = {
     "schedule": 20.0,
     "options": {"queue": "market_data", "expires": 18},
 }
+CELERY_BEAT_SCHEDULE["connected-public-market-catalogs"] = {
+    "task": "exchanges.refresh_public_catalogs",
+    "schedule": 120.0,
+    "options": {"queue": "maintenance", "expires": 100},
+}
 CELERY_BEAT_SCHEDULE["managed-spot-balances"] = {
     "task": "exchanges.refresh_managed_balances",
     "schedule": 120.0,

@@ -235,6 +235,11 @@ def run():
             "el => el.classList.contains('s32-quote-stale')"
         )
         assert page.locator("[data-shell-usdt-toman]").inner_text() == "90,000"
+        assert page.locator("[data-provider-freshness]").count() == 3
+        for provider, expected in (("nobitex", "true"), ("bitunix", "true"), ("lbank", "false")):
+            indicator = page.locator(f'[data-provider-freshness="{provider}"]')
+            assert indicator.get_attribute("data-fresh") == expected
+        page.locator('[data-provider-freshness="lbank"]').click()
         assert page.locator('[data-shell-route="overview"]').get_attribute("aria-current") == "page"
         assert page.locator("html").get_attribute("data-theme") == "light"
         # Real chart front-end with bounded, ordered OHLCV fixture candles.
@@ -391,6 +396,7 @@ def run():
             "document.querySelector('[data-shell-price-status]').textContent.includes('نیست')"
         )
         assert page.locator("[data-shell-market].s32-quote-stale").count() == 6
+        assert page.locator('[data-provider-freshness][data-fresh="false"]').count() == 3
         assert calls >= 3
         page.goto("http://stage33.test/watchlist/")
         directory = page.locator("#market-directory")

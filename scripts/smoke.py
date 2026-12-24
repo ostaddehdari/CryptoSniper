@@ -625,7 +625,9 @@ def main():
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 page.screenshot(path=str(artifacts / "exchanges-mobile.png"), full_page=True)
                 page.set_viewport_size({"width": 390, "height": 844})
-                page.locator(".s24-sidebar").get_by_role("link", name="وضعیت سیستم").click()
+                sidebar = page.locator(".s24-sidebar")
+                assert sidebar.get_by_role("link", name="وضعیت سیستم").count() == 0
+                page.goto(base + "/system/")
                 page.wait_for_url("**/system/")
                 page.get_by_role("heading", name="وضعیت سرویس‌ها").wait_for()
                 page.get_by_text("ماتریس آمادگی موتور", exact=True).wait_for()

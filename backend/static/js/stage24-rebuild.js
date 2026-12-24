@@ -930,6 +930,29 @@
     const button = e.target.closest("[data-layout]"); if (!button) return;
     state.signalLayout = button.dataset.layout; setActive(e.currentTarget, "layout", state.signalLayout); renderSignals();
   });
+  qs("[data-signal-add-form]")?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      const data = new FormData(form);
+      await api(appPath("/api/v1/inbox/receive/"), {
+        method: "POST", body: JSON.stringify({ method: data.get("method"), text: data.get("text") })
+      });
+      form.reset();
+      form.closest("details").open = false;
+      state.signalView = "active";
+      setActive(qs("[data-signal-view]"), "view", state.signalView);
+      state.selectedSignal = null;
+      await loadSignals();
+      toast("سیگنال ثبت شد.");
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
   qs("[data-signals-reload]").addEventListener("click", loadSignals);
   qs("[data-signals-bulk]").addEventListener("click", async (event) => {
     const button = event.currentTarget;

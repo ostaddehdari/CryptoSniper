@@ -205,12 +205,10 @@ def trading_preferences(request):
             metadata={"fields": changed},
         )
         messages.success(request, "پیش‌فرض‌های معامله ذخیره شد.")
-        return redirect("trading-preferences")
-    return render(
-        request,
-        "accounts/trading_preferences.html",
-        {"form": form, "nav": "settings"},
-    )
+        return redirect("telegram-settings")
+    from apps.signals.views import telegram_settings
+
+    return telegram_settings(request, trading_form=form)
 
 
 def _profile_payload(user):

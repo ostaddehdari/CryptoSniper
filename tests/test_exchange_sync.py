@@ -317,3 +317,35 @@ def test_read_only_account_connects_without_trade_permission(django_user_model, 
     assert result["status"] == account.status == "connected"
     assert account.permissions["can_read"] is True
     assert account.trading_enabled is False
+
+
+@pytest.mark.django_db
+def test_public_catalog_refresh_only_updates_returned_markets(django_user_model):
+    from datetime import timedelta
+
+    from apps.exchanges.adapters import get_adapter
+    from apps.exchanges.services import refresh_public_market_catalog
+    from django.utils import timezone
+
+    owner = django_user_model.objects.create_user(username="public-catalog-owner")
+    account = create_simulator_account(owner)
+    sync_exchange_account(account)
+    account.refresh_from_db()
+    old_sync = account.last_sync_at
+    markets = list(get_adapter("simulator", credentials={}, environment="paper").fetch_markets())
+    one = markets[0]
+    ExchangeMarket.objects.filter(exchange=account.exchange).update(
+        synced_at=timezone.now() - timedelta(hours=1)
+    )
+    with patch("apps.exchanges.services.get_adapter") as mocked:
+        mocked.return_value.fetch_markets.return_value = [one]
+        assert refresh_public_market_catalog(account.exchange) == 1
+        mocked.assert_called_once_with("simulator", credentials={}, environment="paper")
+        mocked.return_value.fetch_balance.assert_not_called()
+        mocked.return_value.validate_credentials.assert_not_called()
+    account.refresh_from_db()
+    assert account.last_sync_at == old_sync
+    assert ExchangeMarket.objects.filter(exchange=account.exchange, active=True).count() == 3
+    assert ExchangeMarket.objects.filter(
+        exchange=account.exchange, synced_at__gt=old_sync
+    ).count() == 1

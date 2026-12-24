@@ -41,13 +41,13 @@ def exchange_center(request):
     accounts = (
         UserExchangeAccount.objects.for_user(request.user)
         .exclude(credentials_encrypted="")
+        .exclude(status=UserExchangeAccount.Status.DISABLED)
         .select_related("exchange")
     )
-    catalog = Exchange.objects.filter(enabled=True)
     return render(
         request,
         "exchanges/center.html",
-        {"accounts": accounts, "catalog": catalog, "nav": "exchanges"},
+        {"accounts": accounts, "nav": "exchanges"},
     )
 
 

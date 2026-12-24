@@ -2,12 +2,13 @@ import logging
 from datetime import timedelta
 
 from celery import shared_task
+from django.core.cache import cache
 from django.db.models import Q
 from django.utils import timezone
 
 from .live_orders import execute_live_spot_order, reconcile_live_spot_order
-from .models import LiveSpotOrder, UserExchangeAccount
-from .services import refresh_managed_balances
+from .models import Exchange, LiveSpotOrder, UserExchangeAccount
+from .services import refresh_managed_balances, refresh_public_market_catalog
 from .services import sync_exchange_account as run_sync
 
 logger = logging.getLogger(__name__)
@@ -99,3 +100,39 @@ def reconcile_active_live_spot():
             logger.warning("Live Spot receipt read failed", extra={"order_id": order_id})
             outcomes["unresolved"] += 1
     return outcomes
+
+
+@shared_task(name="exchanges.refresh_public_catalogs", time_limit=30)
+def refresh_public_catalogs():
+    ids = (
+        UserExchangeAccount.objects.filter(
+            status__in=("connected", "restricted"),
+            permissions__can_read=True,
+            exchange__enabled=True,
+            exchange__adapter_code__in=("nobitex", "bitunix", "lbank"),
+        )
+        .exclude(environment="sandbox")
+        .values_list("exchange_id", flat=True)
+        .distinct()[:3]
+    )
+    for exchange_id in ids:
+        refresh_public_catalog.apply_async(args=[exchange_id], queue="maintenance", expires=100)
+    return {"scheduled": len(ids)}
+
+
+@shared_task(name="exchanges.refresh_public_catalog", soft_time_limit=80, time_limit=90)
+def refresh_public_catalog(exchange_id):
+    key = f"exchanges:public-catalog:{exchange_id}"
+    if not cache.add(key, 1, timeout=100):
+        return {"status": "busy"}
+    try:
+        exchange = Exchange.objects.get(pk=exchange_id, enabled=True)
+        if exchange.adapter_code not in {"nobitex", "bitunix", "lbank"}:
+            return {"status": "unsupported"}
+        count = refresh_public_market_catalog(exchange)
+        return {"status": "ok", "market_count": count}
+    except Exception:
+        logger.warning("Public market catalog read failed", extra={"exchange_id": exchange_id})
+        return {"status": "unavailable"}
+    finally:
+        cache.delete(key)

@@ -81,6 +81,52 @@ def sync_exchange_account(account):
     return _persist_sync(current.pk, credential_marker, permission, markets, balances)
 
 
+def _persist_markets(exchange, markets, now):
+    synced_market_keys = set()
+    for market in markets:
+        if market.market_type not in {"spot", "margin"}:
+            continue
+        base, _ = Asset.objects.get_or_create(symbol=market.base_asset.upper())
+        quote, _ = Asset.objects.get_or_create(symbol=market.quote_asset.upper())
+        metadata = dict(market.metadata)
+        if market.market_type == "margin" and market.max_leverage == 1:
+            metadata.setdefault("leverage_status", "not_reported")
+        ExchangeMarket.objects.update_or_create(
+            exchange=exchange,
+            symbol=market.symbol.upper(),
+            market_type=market.market_type,
+            defaults={
+                "base_asset": base,
+                "quote_asset": quote,
+                "min_amount": market.min_amount,
+                "max_amount": market.max_amount,
+                "amount_step": market.amount_step,
+                "price_step": market.price_step,
+                "min_notional": market.min_notional,
+                "max_leverage": market.max_leverage,
+                "maker_fee": market.maker_fee,
+                "taker_fee": market.taker_fee,
+                "active": market.active,
+                "metadata": metadata,
+                "synced_at": now,
+            },
+        )
+        synced_market_keys.add((market.symbol.upper(), market.market_type))
+    return synced_market_keys
+
+
+def refresh_public_market_catalog(exchange):
+    """Read provider market rules without touching credentials, balances or trading gates."""
+    adapter = get_adapter(exchange.adapter_code, credentials={}, environment="paper")
+    markets = adapter.fetch_markets()
+    if not markets:
+        raise AdapterError("public_market_catalog_empty")
+    with transaction.atomic():
+        # Synchronize only rows actually supplied by the provider. A partial
+        # response must not deactivate unreported markets or make them fresh.
+        return len(_persist_markets(exchange, markets, timezone.now()))
+
+
 @transaction.atomic
 def _persist_sync(account_id, credential_marker, permission, markets, balances):
     locked = (
@@ -114,40 +160,9 @@ def _persist_sync(account_id, credential_marker, permission, markets, balances):
     )
     locked.last_verified_at = now
 
-    synced_market_keys = set()
-    for market in markets:
-        if market.market_type not in {"spot", "margin"}:
-            continue
-        base, _ = Asset.objects.get_or_create(symbol=market.base_asset.upper())
-        quote, _ = Asset.objects.get_or_create(symbol=market.quote_asset.upper())
-        metadata = dict(market.metadata)
-        if market.market_type == "margin" and market.max_leverage == 1:
-            metadata.setdefault("leverage_status", "not_reported")
-        ExchangeMarket.objects.update_or_create(
-            exchange=locked.exchange,
-            symbol=market.symbol.upper(),
-            market_type=market.market_type,
-            defaults={
-                "base_asset": base,
-                "quote_asset": quote,
-                "min_amount": market.min_amount,
-                "max_amount": market.max_amount,
-                "amount_step": market.amount_step,
-                "price_step": market.price_step,
-                "min_notional": market.min_notional,
-                "max_leverage": market.max_leverage,
-                "maker_fee": market.maker_fee,
-                "taker_fee": market.taker_fee,
-                "active": market.active,
-                "metadata": metadata,
-                "synced_at": now,
-            },
-        )
-        synced_market_keys.add((market.symbol.upper(), market.market_type))
+    synced_market_keys = _persist_markets(locked.exchange, markets, now)
     if synced_market_keys:
-        for stale in locked.exchange.markets.filter(active=True).exclude(synced_at=now):
-            stale.active = False
-            stale.save(update_fields=("active",))
+        locked.exchange.markets.filter(active=True).exclude(synced_at=now).update(active=False)
 
     for balance in balances:
         asset, _ = Asset.objects.get_or_create(symbol=balance.asset.upper())

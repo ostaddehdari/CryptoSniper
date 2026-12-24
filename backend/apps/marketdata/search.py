@@ -71,7 +71,7 @@ def search_markets(user, search="", limit=30, *, exchange_id=None, spot_only=Fal
     now = timezone.now()
     results = []
     for market in queryset[: max(1, min(int(limit), 150))]:
-        metadata_fresh = bool(market.synced_at and now - market.synced_at <= timedelta(days=2))
+        metadata_fresh = bool(market.synced_at and now - market.synced_at <= timedelta(minutes=15))
         try:
             quote = get_quote(market)
         except RedisError:

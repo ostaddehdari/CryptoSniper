@@ -87,10 +87,40 @@ def _fetch_lbank():
         if symbol in by_symbol or symbol not in {"BTCUSDT", "ETHUSDT"}:
             raise ValueError("lbank_v3_symbol_invalid")
         by_symbol[symbol] = row
+    published = set()
     for pair in PAIRS:
         row = by_symbol.get(provider_symbol(pair))
         if row and row.get("ts"):
-            _publish("lbank", pair, row["lastPrice"], observed_at(row["ts"]), "provider")
+            try:
+                _publish("lbank", pair, row["lastPrice"], observed_at(row["ts"]), "provider")
+                published.add(pair)
+            except (AdapterError, ValueError, TypeError, KeyError, InvalidOperation):
+                continue
+    return published
+
+
+def _refresh_lbank():
+    # A V3 outage or incomplete response must not block independent V2 public reads.
+    errors = (AdapterError, ValueError, TypeError, KeyError, AttributeError, InvalidOperation)
+    try:
+        published = _fetch_lbank()
+    except errors:
+        published = set()
+    missing = [pair for pair in PAIRS if pair not in published]
+
+    def fallback(pair):
+        try:
+            _fetch_pair("lbank", pair)
+            return True
+        except errors:
+            return False
+
+    if missing:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            count = sum(pool.map(fallback, missing))
+        if not published and not count:
+            raise ValueError("lbank_public_unavailable")
+    return 1
 
 
 def refresh_header_markets():
@@ -105,7 +135,7 @@ def refresh_header_markets():
             return 0
         try:
             if code == "lbank":
-                _fetch_lbank()
+                _refresh_lbank()
             else:
                 _fetch_pair(code, symbol)
             return 1

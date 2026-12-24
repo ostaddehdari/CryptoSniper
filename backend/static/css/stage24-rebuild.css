@@ -268,3 +268,12 @@ button.s32-account-row>span{direction:rtl;text-align:right}
 
 /* S33-W10: independent, bounded market lists, including narrow viewports. */
 .s24-market-directory{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}.s24-market-directory>.s24-panel{min-width:0}.s24-market-directory .s24-table-scroll{max-width:100%;overflow-x:auto}.s24-market-directory .s24-table small{display:block}.s33-market-sort{margin:12px 0}.s24-market-directory .quote-status{white-space:normal}.s24-market-directory .quote-price{font-variant-numeric:tabular-nums}
+
+/* Independent freshness indicators: never start in a green state. */
+.s33-provider-heading{display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px;align-items:center;font-size:10px;color:var(--s24-muted)}
+.s33-provider-status{border:0;border-radius:5px;background:transparent;padding:3px 5px;cursor:pointer;white-space:nowrap;font-size:10px;font-weight:700;font-family:inherit}
+.s33-provider-status:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.s24-live-pill[data-fresh="false"],.s24-live-pill[data-shell-fresh="false"]{color:#d54848}
+.s24-live-pill[data-fresh="false"] i,.s24-live-pill[data-shell-fresh="false"] i{background:#d54848;box-shadow:0 0 0 4px #d5484816}
+.s33-provider-status[data-fresh="true"]{color:var(--s24-green)}
+.s33-provider-status i{flex:none}

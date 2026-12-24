@@ -9,6 +9,24 @@
   const toman = document.querySelector("[data-shell-usdt-toman]");
   const clock = document.querySelector("[data-shell-live-time]");
   const status = document.querySelector("[data-shell-price-status]");
+  const providerButtons = [...document.querySelectorAll("[data-provider-freshness]")];
+  const labels = { nobitex: "نوبیتکس", bitunix: "Bitunix", lbank: "LBank" };
+  const paintFreshness = (button, rows) => {
+    const fresh = rows.length > 0 && rows.every(row =>
+      row && !row.stale && Number.isFinite(Number(row.price)) && Number(row.price) > 0);
+    button.dataset.fresh = String(fresh);
+    button.querySelector("span").textContent = fresh ? "به‌روز" : "ناقص";
+    const label = labels[button.dataset.providerFreshness] || button.dataset.providerFreshness;
+    button.title = label + " · " + (fresh ? "قیمت تازه" : "داده قدیمی یا ناموجود") +
+      " · برای بازخوانی وضعیت کلیک کنید";
+    button.setAttribute("aria-label", button.title);
+    return fresh;
+  };
+  const setGlobalStatus = (label, fresh) => {
+    if (!status) return;
+    status.textContent = label;
+    status.closest(".s24-live-pill")?.setAttribute("data-shell-fresh", String(fresh));
+  };
   const navToggle = root.querySelector("[data-shell-nav-toggle]");
   const themeToggle = root.querySelector("[data-shell-theme]");
   const mobile = window.matchMedia("(max-width: 760px)");
@@ -87,6 +105,7 @@
     const request = new AbortController();
     controller = request;
     lastFetch = now;
+    const timeout = setTimeout(() => request.abort(), 4500);
     try {
       const response = await fetch(path("/api/v1/markets/header-ticker/?layout=exchanges"), {
         credentials: "same-origin",
@@ -134,11 +153,20 @@
         paint(el, payload.markets?.[provider]?.[symbol], delta);
       });
       if (toman) paint(toman, payload.toman, null);
-      if (status) status.textContent = payload.unavailable ? "قیمت ناقص" : payload.stale ? "داده قدیمی" : "قیمت عمومی";
+      const bad = providerButtons.filter(button => {
+        const code = button.dataset.providerFreshness;
+        const rows = ["BTC/USDT", "ETH/USDT"].map(symbol => payload.markets?.[code]?.[symbol]);
+        if (code === "nobitex") rows.push(payload.toman);
+        return !paintFreshness(button, rows);
+      }).map(button => labels[button.dataset.providerFreshness]);
+      const fresh = !payload.unavailable && !payload.stale && !bad.length;
+      setGlobalStatus(fresh ? "قیمت عمومی" : (payload.unavailable ? "قیمت ناقص" : "داده قدیمی") +
+        (bad.length ? " · " + bad.join("، ") : ""), fresh);
     } catch (_) {
-      if (request.signal.aborted) return;
+      if (document.hidden) return;
       // Shell remains usable if public price references are temporarily unavailable.
-      if (status) status.textContent = "قیمت در دسترس نیست";
+      setGlobalStatus("قیمت در دسترس نیست", false);
+      providerButtons.forEach(button => paintFreshness(button, []));
       previousPrices.clear();
       [...quotes, toman].filter(Boolean).forEach(el => {
         el.classList.add("s32-quote-stale");
@@ -148,6 +176,7 @@
       });
       document.querySelectorAll("[data-shell-change]").forEach(el => { el.textContent = ""; });
     } finally {
+      clearTimeout(timeout);
       controller = null;
       inFlight = false;
     }
@@ -163,6 +192,14 @@
     void refreshTicker(true);
     timer = setInterval(() => refreshTicker(false), 2000);
   };
+  providerButtons.forEach(button => button.addEventListener("click", () => {
+    void refreshTicker(true);
+  }));
+  window.addEventListener("offline", () => {
+    providerButtons.forEach(button => paintFreshness(button, []));
+    setGlobalStatus("ارتباط قطع است", false);
+  });
+  window.addEventListener("online", () => void refreshTicker(true));
   startTicker();
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) stopTicker();

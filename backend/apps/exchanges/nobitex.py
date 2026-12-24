@@ -27,6 +27,44 @@ from .adapters import (
 from .spot_base import SpotAdapterBase, canonical_symbol, decimal, observed_at
 
 
+# The official Spot pricing table distinguishes IRR (Toman) and USDT and
+# Maker/Taker, in percent. These tuples are contract checks, NOT fallback
+# rates. We only normalize the four actual authenticated profile values
+# when their complete tuple matches a published standard tier.
+# https://nobitex.company/pricing/ (reviewed 2026-12-24)
+_STANDARD_FEE_PERCENT_TUPLES = frozenset(
+    tuple(Decimal(value) for value in row)
+    for row in (
+        ("0.25", "0.25", "0.10", "0.13"),
+        ("0.17", "0.20", "0.095", "0.12"),
+        ("0.15", "0.19", "0.09", "0.11"),
+        ("0.125", "0.175", "0.08", "0.10"),
+        ("0.10", "0.155", "0.07", "0.10"),
+        ("0.09", "0.145", "0.065", "0.095"),
+        ("0.08", "0.135", "0.06", "0.09"),
+    )
+)
+
+
+def profile_spot_fee(payload, quote_asset):
+    """Validate the authenticated profile's role/unit contract against the fee table."""
+    if quote_asset not in {"IRT", "RLS", "IRR", "USDT"}:
+        raise InvalidProviderResponse("nobitex_fee_quote_unsupported")
+    if not isinstance(payload, dict) or payload.get("status") != "ok":
+        raise InvalidProviderResponse("nobitex_fee_profile_invalid")
+    profile = payload.get("profile")
+    options = profile.get("options") if isinstance(profile, dict) else None
+    # Personalized rates cannot be independently mapped from ambiguous generic fields.
+    if not isinstance(options, dict) or options.get("isManualFee") is not False:
+        raise InvalidProviderResponse("nobitex_fee_manual_or_ambiguous")
+    fields = ("makerFee", "fee", "makerFeeUsdt", "feeUsdt")
+    actual = tuple(decimal(options.get(field), allow_zero=True) for field in fields)
+    if actual not in _STANDARD_FEE_PERCENT_TUPLES:
+        raise InvalidProviderResponse("nobitex_fee_contract_unmatched")
+    maker, taker = actual[2:] if quote_asset == "USDT" else actual[:2]
+    return maker / Decimal("100"), taker / Decimal("100")
+
+
 class NobitexPrivateKeyRequired(AuthenticationError):
     code = "nobitex_private_key_required"
 
@@ -132,6 +170,13 @@ class NobitexAdapter(SpotAdapterBase):
             account_reference=str(payload.get("profile", "nobitex")),
             notes=("nobitex_permissions_unverified",),
         )
+
+    def fetch_account_fee(self, quote_asset):
+        """Read only; do not use the live pricing contract for Testnet."""
+        if self.environment == "sandbox":
+            raise InvalidProviderResponse("nobitex_fee_sandbox_contract_unavailable")
+        payload = self._request("GET", "/users/profile", signed=True)
+        return profile_spot_fee(payload, quote_asset)
 
     def fetch_balance(self):
         payload = self._request("GET", "/users/wallets/list", signed=True)

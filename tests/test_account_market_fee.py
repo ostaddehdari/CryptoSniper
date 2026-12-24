@@ -96,12 +96,18 @@ def test_owner_fee_only_preview_never_live(client, django_user_model):
 
 
 @pytest.mark.django_db
-def test_provider_evidence_required_and_preserves_previous_rate(django_user_model):
+def test_provider_evidence_required_and_preserves_previous_rate(django_user_model, monkeypatch):
+    from apps.exchanges.adapters import InvalidProviderResponse
+
+    def unmatched(*args, **kwargs):
+        raise InvalidProviderResponse("nobitex_fee_contract_unmatched")
+
+    monkeypatch.setattr("apps.exchanges.nobitex.NobitexAdapter.fetch_account_fee", unmatched)
     account, market = _live_account(django_user_model.objects.create_user(username="fee-contract"))
     previous = require_fee(account, market, for_execution=True)
     with pytest.raises(FeeUnavailable) as error:
         refresh_provider_fee(account, market)
-    assert error.value.code == "fee_contract_unavailable"
+    assert error.value.code == "fee_contract_unmatched"
     assert require_fee(account, market, for_execution=True) == previous
     with pytest.raises(FeeUnavailable):
         store_fee(account, market, maker=D("0"), taker=D("0"), source=OWNER_SOURCE)
@@ -181,3 +187,98 @@ def test_worker_rejects_changed_approved_fee(django_user_model, monkeypatch):
         assert execute_live_spot_order(order.pk)["status"] == "failed"
     order.refresh_from_db()
     assert order.error_code == "safety_gate_closed" and not attempts
+
+
+@pytest.mark.parametrize(
+    ("quote", "expected"),
+    [
+        ("USDT", (D("0.00095"), D("0.0012"))),
+        ("IRT", (D("0.0017"), D("0.002"))),
+        ("RLS", (D("0.0017"), D("0.002"))),
+    ],
+)
+def test_nobitex_actual_profile_units_and_quote(quote, expected):
+    from apps.exchanges.nobitex import profile_spot_fee
+
+    data = {
+        "status": "ok",
+        "profile": {
+            "options": {
+                "isManualFee": False,
+                "makerFee": "0.17",
+                "fee": "0.20",
+                "makerFeeUsdt": "0.095",
+                "feeUsdt": "0.12",
+            }
+        },
+    }
+    assert profile_spot_fee(data, quote) == expected
+
+
+@pytest.mark.parametrize(
+    ("change", "quote"),
+    [
+        ({"isManualFee": True}, "USDT"),
+        ({"feeUsdt": "0.0012"}, "USDT"),
+        ({"feeUsdt": "0"}, "USDT"),
+        ({"makerFee": None}, "USDT"),
+        ({"feeUsdt": "0.095", "makerFeeUsdt": "0.12"}, "USDT"),
+        ({"feeUsdt": "NaN"}, "USDT"),
+        ({}, "BTC"),
+        ({"fee": "0.19"}, "USDT"),
+    ],
+)
+def test_nobitex_profile_contract_rejects_ambiguous_or_unmatched(change, quote):
+    from apps.exchanges.adapters import InvalidProviderResponse
+    from apps.exchanges.nobitex import profile_spot_fee
+
+    options = {
+        "isManualFee": False,
+        "makerFee": "0.17",
+        "fee": "0.20",
+        "makerFeeUsdt": "0.095",
+        "feeUsdt": "0.12",
+    }
+    with pytest.raises(InvalidProviderResponse):
+        profile_spot_fee({"status": "ok", "profile": {"options": {**options, **change}}}, quote)
+
+
+@pytest.mark.django_db
+def test_nobitex_signed_profile_refresh_persists_selected_market(
+    client, django_user_model, monkeypatch
+):
+    from apps.exchanges.nobitex import NobitexAdapter
+
+    owner = django_user_model.objects.create_user(username="fee-profile")
+    account, market = _live_account(owner)
+    AccountMarketFee.objects.filter(account=account).delete()
+    calls = []
+
+    def read(self, method, path, params=None, signed=False):
+        calls.append((method, path, signed))
+        return {
+            "status": "ok",
+            "profile": {
+                "options": {
+                    "isManualFee": False,
+                    "makerFee": "0.25",
+                    "fee": "0.25",
+                    "makerFeeUsdt": "0.10",
+                    "feeUsdt": "0.13",
+                }
+            },
+        }
+
+    monkeypatch.setattr(NobitexAdapter, "_request", read)
+    client.force_login(owner)
+    response = client.post(
+        reverse("manual-fee"),
+        {"account": account.pk, "market": market.pk, "action": "refresh"},
+        content_type="application/json",
+    )
+    assert response.status_code == 200, response.content
+    assert calls == [("GET", "/users/profile", True)]
+    assert response.json()["fee"]["fee_verified"] is True
+    assert require_fee(account, market, for_execution=True).taker_fee == D("0.0013")
+    assert ManualTradeForm(owner, payload(account, market)).is_valid()
+    assert not LiveSpotOrder.objects.filter(account=account).exists()

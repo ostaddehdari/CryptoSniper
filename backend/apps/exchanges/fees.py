@@ -135,6 +135,8 @@ def require_fee(account, market, *, for_execution=False, now=None):
 
 def fee_status(account, market):
     refresh_authorized = (
+        account.exchange.adapter_code == "nobitex" and market.market_type == "spot"
+    ) or (
         account.exchange.adapter_code == "lbank"
         and AccountMarketFee.objects.filter(
             account=account,
@@ -146,9 +148,16 @@ def fee_status(account, market):
     try:
         quote = require_fee(account, market)
     except FeeUnavailable as error:
+        message = error.messages[0]
+        if error.code in {"fee_missing", "fee_stale"}:
+            if account.exchange.adapter_code == "bitunix":
+                message = (
+                    "API رسمی Spot بیت‌یونیکس نرخ اختصاصی Maker/Taker را ارائه نکرده است؛ "
+                    "نرخ مشاهده‌شده در صرافی فقط برای پیش‌نمایش قابل ثبت است."
+                )
         return {
             "status": error.code,
-            "message": error.messages[0],
+            "message": message,
             "fee_verified": False,
             "refresh_authorized": refresh_authorized,
         }
@@ -196,9 +205,29 @@ def store_fee(account, market, *, maker, taker, source):
 
 
 def refresh_provider_fee(account, market, *, confirm_v3=False):
-    """Use the verified read-only LBank V3 contract, with explicit opt-in."""
+    """Refresh the selected Spot account/market using a read-only provider contract."""
     _validate_scope(account, market)
-    if account.exchange.adapter_code != "lbank":
+    from .adapters import InvalidProviderResponse, get_adapter
+    from .security import get_account_credentials
+
+    provider = account.exchange.adapter_code
+    if provider == "nobitex":
+        adapter = get_adapter(
+            provider,
+            credentials=get_account_credentials(account),
+            environment=account.environment,
+        )
+        try:
+            maker, taker = adapter.fetch_account_fee(market.quote_asset.symbol)
+        except InvalidProviderResponse as error:
+            raise FeeUnavailable(
+                "پاسخ کارمزد نوبیتکس با قرارداد مستند Maker/Taker تطبیق نداشت؛ "
+                "نرخ جدید ذخیره نشد.",
+                code="fee_contract_unmatched",
+            ) from error
+        store_fee(account, market, maker=maker, taker=taker, source="nobitex_api")
+        return
+    if provider != "lbank":
         raise FeeUnavailable(
             "مسیر رسمی نرخ Maker/Taker اختصاصی Spot این صرافی هنوز تأیید نشده است؛ "
             "نرخ حدسی ذخیره نمی‌شود.",
@@ -218,7 +247,6 @@ def refresh_provider_fee(account, market, *, confirm_v3=False):
             code="fee_v3_confirmation_required",
         )
     from .lbank_v3 import LbankV3Client
-    from .security import get_account_credentials
 
     maker, taker = LbankV3Client(get_account_credentials(account)).fee_rate(market.symbol)
     store_fee(account, market, maker=maker, taker=taker, source="lbank_v3")

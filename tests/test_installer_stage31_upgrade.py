@@ -17,6 +17,7 @@ VERIFIED_PREDECESSOR = "6c129c0d9da4781a47361a32a90943f3483bff0a"
     ("source", "mismatched_config", "allowed"),
     [
         (VERIFIED_PREDECESSOR, False, True),
+        ("10fa859a995f6b65727f0c757fb2b993c392922a", False, True),
         ("0" * 40, False, False),
         (VERIFIED_PREDECESSOR, True, False),
     ],

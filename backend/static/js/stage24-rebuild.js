@@ -813,7 +813,7 @@
       qs("[data-owner-fee-panel]").hidden = !["nobitex", "bitunix", "lbank"].includes(feeAdapter);
       qs("[data-refresh-fee]").disabled = !["nobitex", "bitunix", "lbank"].includes(feeAdapter);
       renderFeeStatus(result.fee);
-      if (feeAdapter === "lbank" && feeRefreshAuthorized && !result.fee?.fee_verified) changeFee("refresh");
+      if (feeRefreshAuthorized && !result.fee?.fee_verified) changeFee("refresh");
     } catch (error) {
       if (generation === feeGeneration) qs("[data-account-fee-status]").textContent = error.message;
     }

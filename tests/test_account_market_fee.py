@@ -318,9 +318,8 @@ def test_nobitex_quote_family_reuses_actual_rate_without_extending_freshness(dja
 def test_api_draft_refreshes_missing_nobitex_rate_and_keeps_idempotency(
     client, django_user_model, monkeypatch
 ):
-    from django.core.cache import cache
-
     from apps.exchanges.fees import refresh_cache_key
+    from django.core.cache import cache
 
     owner = django_user_model.objects.create_user(username="fee-draft-refresh")
     account, market = _live_account(owner)

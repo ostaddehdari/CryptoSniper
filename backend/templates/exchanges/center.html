@@ -25,7 +25,7 @@
           <div class="s24-fact"><span>مجوز خواندن</span><strong>{% if account.permissions.can_read %}فعال{% else %}نامشخص{% endif %}</strong></div>
           <div class="s24-fact"><span>آخرین Sync</span><strong>{% if account.last_sync_at %}{{ account.last_sync_at|date:'Y/m/d H:i' }}{% else %}—{% endif %}</strong></div>
         </div>
-        <div class="s24-actions" style="margin-top:12px"><a class="s24-button" href="{% url 'exchange-account-detail' account.pk %}">جزئیات اتصال</a><form method="post" action="{% url 'exchange-account-sync' account.pk %}">{% csrf_token %}<button type="submit" class="s24-button ghost">↻ همگام‌سازی حساب</button></form></div>
+        <div class="s24-actions" style="margin-top:12px"><a class="s24-button" href="{% url 'exchange-account-detail' account.pk %}">جزئیات اتصال</a>{% if account.status != 'disabled' %}<form method="post" action="{% url 'exchange-account-sync' account.pk %}">{% csrf_token %}<button type="submit" class="s24-button ghost">↻ همگام‌سازی حساب</button></form>{% endif %}</div>
       </article>
       {% endfor %}
     </div>

@@ -41,7 +41,6 @@ def exchange_center(request):
     accounts = (
         UserExchangeAccount.objects.for_user(request.user)
         .exclude(credentials_encrypted="")
-        .exclude(status=UserExchangeAccount.Status.DISABLED)
         .select_related("exchange")
     )
     return render(

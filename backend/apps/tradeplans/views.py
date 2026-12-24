@@ -16,6 +16,7 @@ from apps.accounts.security import session_api_required, step_up_required
 from apps.exchanges.fees import FeeUnavailable, ensure_preview_fee
 from apps.exchanges.live_orders import queue_live_spot_order
 from apps.exchanges.models import UserExchangeAccount
+from apps.exchanges.preview_balance import BalanceUnavailable, ensure_preview_balance
 from apps.exchanges.tasks import live_spot_order
 from apps.marketdata.search import eligible_markets
 from apps.signals.models import Signal
@@ -27,20 +28,39 @@ from .scheduling import cancel_schedule, parse_owner_time, schedule_open
 from .service import approve_plan, create_draft, update_draft
 
 
+def _retry_preview(operation, account, market):
+    # Each read is attempted at most once, outside the failed atomic draft write.
+    attempted = set()
+    while True:
+        try:
+            return operation()
+        except (FeeUnavailable, BalanceUnavailable) as error:
+            kind = type(error)
+            if kind in attempted:
+                raise
+            attempted.add(kind)
+            if isinstance(error, FeeUnavailable):
+                ensure_preview_fee(account, market)
+            else:
+                ensure_preview_balance(account, market)
+
+
 def _create_with_fee_refresh(owner, data):
-    try:
-        return create_draft(owner, data)
-    except FeeUnavailable:
-        ensure_preview_fee(data["account"], data["market"])
-        return create_draft(owner, data)
+    return _retry_preview(lambda: create_draft(owner, data), data["account"], data["market"])
 
 
 def _edit_with_fee_refresh(plan, data, revision):
-    try:
-        return update_draft(plan, data, revision)
-    except FeeUnavailable:
-        ensure_preview_fee(data["account"], data["market"])
-        return update_draft(plan, data, revision)
+    return _retry_preview(
+        lambda: update_draft(plan, data, revision), data["account"], data["market"]
+    )
+
+
+def _approve_with_refresh(plan, revision):
+    return _retry_preview(
+        lambda: approve_plan(plan.owner, plan.pk, revision),
+        plan.exchange_account,
+        plan.market,
+    )
 
 
 def owned(user, pk):
@@ -218,7 +238,7 @@ def confirm_plan(request, pk):
     plan = owned(request.user, pk)
     try:
         revision = int(request.POST.get("revision", "0"))
-        approve_plan(request.user, plan.pk, revision)
+        _approve_with_refresh(plan, revision)
         messages.success(request, "برنامه تأیید و Snapshot ثابت ثبت شد؛ هیچ سفارشی ارسال نشد.")
     except (ValueError, ValidationError) as error:
         messages.error(request, str(error))
@@ -343,7 +363,7 @@ def api_create(request):
         return JsonResponse(
             {"plan": _serialized(plan), "created": created}, status=201 if created else 200
         )
-    except FeeUnavailable as error:
+    except (FeeUnavailable, BalanceUnavailable) as error:
         return JsonResponse({"error": error.messages[0], "code": error.code}, status=422)
     except ValidationError as e:
         return JsonResponse({"error": str(e)}, status=422)
@@ -357,14 +377,16 @@ def api_create(request):
 def api_confirm(request, pk):
     import json
 
-    owned(request.user, pk)
+    plan = owned(request.user, pk)
     try:
         body = (
             json.loads(request.body) if request.content_type == "application/json" else request.POST
         )
         revision = int(body.get("revision", 0))
-        plan = approve_plan(request.user, pk, revision)
+        plan = _approve_with_refresh(plan, revision)
         return JsonResponse({"plan": _serialized(plan)})
+    except (FeeUnavailable, BalanceUnavailable) as error:
+        return JsonResponse({"error": error.messages[0], "code": error.code}, status=422)
     except (ValueError, ValidationError) as e:
         return JsonResponse({"error": str(e)}, status=400)
 
@@ -388,7 +410,7 @@ def api_edit(request, pk):
             return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
         result = _edit_with_fee_refresh(plan, form.cleaned_data, revision)
         return JsonResponse({"plan": _serialized(result)})
-    except FeeUnavailable as error:
+    except (FeeUnavailable, BalanceUnavailable) as error:
         return JsonResponse({"error": error.messages[0], "code": error.code}, status=422)
     except ValidationError as error:
         return JsonResponse({"error": str(error)}, status=422)

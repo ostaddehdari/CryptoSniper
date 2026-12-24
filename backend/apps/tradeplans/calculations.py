@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from apps.exchanges.fees import require_fee
-from apps.exchanges.models import BalanceSnapshot
+from apps.exchanges.preview_balance import require_quote_balance
 
 from .fixed_loss_math import quantity_for_capital
 
@@ -122,12 +122,7 @@ def build_preview(data, now=None):
     required_cash = (notional / leverage + entry_fee) * reserve_factor
     if required_cash > capital:
         raise ValidationError("سرمایه اختصاص‌یافته برای کارمزد و حجم کافی نیست.")
-    balances = BalanceSnapshot.objects.filter(
-        exchange_account=account, asset=market.quote_asset, wallet_scope="spot"
-    ).order_by("-captured_at")
-    latest = balances.first()
-    if not latest or latest.captured_at < now - timedelta(minutes=15):
-        raise ValidationError("موجودی Quote تازه نیست؛ ابتدا همگام‌سازی حساب را انجام دهید.")
+    latest = require_quote_balance(account, market, now)
     if latest.free_balance < required_cash:
         raise ValidationError("موجودی آزاد Quote برای سرمایه انتخاب‌شده کافی نیست.")
     # Preserve existing allocations; optional fourth target gets the final 70%.

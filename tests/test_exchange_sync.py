@@ -346,6 +346,7 @@ def test_public_catalog_refresh_only_updates_returned_markets(django_user_model)
     account.refresh_from_db()
     assert account.last_sync_at == old_sync
     assert ExchangeMarket.objects.filter(exchange=account.exchange, active=True).count() == 3
-    assert ExchangeMarket.objects.filter(
-        exchange=account.exchange, synced_at__gt=old_sync
-    ).count() == 1
+    assert (
+        ExchangeMarket.objects.filter(exchange=account.exchange, synced_at__gt=old_sync).count()
+        == 1
+    )

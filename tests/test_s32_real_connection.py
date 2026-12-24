@@ -26,6 +26,7 @@ def test_public_connection_is_live_only_with_no_self_attested_permissions(
     assert set(form.fields) == {
         "exchange",
         "nobitex_auth_method",
+        "lbank_api_version",
         "api_key",
         "api_secret",
         "passphrase",
@@ -37,6 +38,7 @@ def test_public_connection_is_live_only_with_no_self_attested_permissions(
         "api_secret": "fixture-secret",
         "label": "forged label",
         "environment": "sandbox",
+        "lbank_api_version": "v3",
         "no_withdrawal_confirmed": "on",
         "ip_restricted_confirmed": "on",
     }
@@ -46,6 +48,7 @@ def test_public_connection_is_live_only_with_no_self_attested_permissions(
     assert account.label != payload["label"]
     assert not account.trading_enabled and account.permissions == {}
     credentials = get_account_credentials(account)
+    assert "api_version" not in credentials
     assert "no_withdrawal_confirmed" not in credentials
     assert "ip_restricted_confirmed" not in credentials
     assert queued == [([account.pk], "maintenance")]

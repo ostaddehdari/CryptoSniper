@@ -8,6 +8,7 @@ from django.core import signing
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
+from apps.exchanges.fees import SCOPED_PROVIDERS, require_fee
 from apps.exchanges.live_orders import validate_live_spot_intent, validate_market_reference
 from apps.trading.boundary import require_approved_live_spot_provider
 
@@ -30,8 +31,12 @@ def entry_intent(plan):
         raise ValidationError("اطلاعات تأییدشدهٔ برنامه با حساب و بازار هم‌خوان نیست.")
     if not market.synced_at or market.synced_at < timezone.now() - timedelta(minutes=15):
         raise ValidationError("قواعد بازار تازه نیست؛ ابتدا حساب را همگام کنید.")
-    if market.taker_fee is None or not Decimal("0") <= market.taker_fee < Decimal("1"):
-        raise ValidationError("نرخ کارمزد بازار تأیید نشده است.")
+    fee = require_fee(account, market, for_execution=True)
+    if account.exchange.adapter_code in SCOPED_PROVIDERS and (
+        plan.approved_snapshot.get("fee_source") != fee.source
+        or plan.approved_snapshot.get("taker_fee") != str(fee.taker_fee)
+    ):
+        raise ValidationError("کارمزد تأییدشده تغییر کرده است؛ برنامه تازه بسازید.")
     require_approved_live_spot_provider(account)
     amount = Decimal(plan.approved_snapshot["quantity"])
     price = plan.entry_price
@@ -39,14 +44,14 @@ def entry_intent(plan):
         raise ValidationError("قیمت تأییدشده با برنامه هم‌خوان نیست.")
     if order_type == "market":
         validate_market_reference(account, market, side="buy", amount=amount, price=price)
-        reserve = amount * price * Decimal("1.01") * (Decimal("1") + market.taker_fee)
+        reserve = amount * price * Decimal("1.01") * (Decimal("1") + fee.taker_fee)
         if reserve > Decimal(plan.approved_snapshot["capital"]):
             raise ValidationError(
                 "سرمایه تأییدشده برای حاشیهٔ قیمت Market کافی نیست؛ طرح تازه بسازید."
             )
     else:
         validate_live_spot_intent(account, market, side="buy", amount=amount, price=price)
-        reserve = amount * price * (Decimal("1") + market.taker_fee)
+        reserve = amount * price * (Decimal("1") + fee.taker_fee)
     return {
         "request_key": uuid.uuid5(
             uuid.NAMESPACE_URL, f"cryptosniper:manual:{plan.owner_id}:{plan.pk}:{plan.client_token}"
@@ -58,7 +63,7 @@ def entry_intent(plan):
         "amount": amount,
         "price": price,
         "notional": amount * price,
-        "estimated_fee": amount * price * market.taker_fee,
+        "estimated_fee": amount * price * fee.taker_fee,
     }
 
 

@@ -663,6 +663,7 @@
     if (box) box.hidden = true;
     searchGeneration++; searchBusy=false;
     loadNewTradeChart();
+    loadFeeStatus();
   }
 
   let searchGeneration=0;
@@ -771,6 +772,84 @@
     if (isMarket) { entry.value = ""; loadNewTradeChart(); }
     syncFixedLoss();
     updateNewTradeDistances();
+  }
+
+  let feeGeneration = 0, feeAdapter = "", feeBusy = false, feeRefreshAuthorized = false;
+  function selectedFeeContext() {
+    return {account: qs("[data-account-select]")?.value || "", market: String(state.market?.id || "")};
+  }
+  function renderFeeStatus(fee) {
+    const node = qs("[data-account-fee-status]");
+    if (!node) return;
+    const rate = value => value == null ? "—" : n(Number(value) * 100) + "%";
+    feeRefreshAuthorized = Boolean(fee?.refresh_authorized);
+    node.textContent = fee?.taker_fee != null
+      ? "Maker: " + rate(fee.maker_fee) + " · Taker: " + rate(fee.taker_fee) + " · " + fee.message + (fee.fee_observed_at ? " · " + faDate(fee.fee_observed_at) : "")
+      : fee?.message || "نرخ کارمزد حساب دریافت نشده است.";
+  }
+  function resetFeeStatus() {
+    feeGeneration++;
+    feeAdapter = "";
+    feeRefreshAuthorized = false;
+    const button = qs("[data-refresh-fee]");
+    if (button) button.disabled = true;
+    const panel = qs("[data-owner-fee-panel]");
+    if (panel) { panel.hidden = true; panel.open = false; }
+    qs("[data-maker-percent]").value = "";
+    qs("[data-taker-percent]").value = "";
+    qs("[data-confirm-owner-fee]").checked = false;
+    qs("[data-account-fee-status]").textContent = "ابتدا حساب و بازار را انتخاب کنید.";
+  }
+  async function loadFeeStatus() {
+    resetFeeStatus();
+    const selection = selectedFeeContext(), generation = feeGeneration;
+    if (!selection.account || !selection.market) return;
+    qs("[data-account-fee-status]").textContent = "در حال بررسی کارمزد حساب…";
+    try {
+      const query = new URLSearchParams(selection);
+      const result = await api(appPath("/api/v1/manual/context/") + "?" + query);
+      if (generation !== feeGeneration) return;
+      feeAdapter = result.account?.adapter || "";
+      qs("[data-owner-fee-panel]").hidden = !["nobitex", "bitunix", "lbank"].includes(feeAdapter);
+      qs("[data-refresh-fee]").disabled = !["nobitex", "bitunix", "lbank"].includes(feeAdapter);
+      renderFeeStatus(result.fee);
+      if (feeAdapter === "lbank" && feeRefreshAuthorized && !result.fee?.fee_verified) changeFee("refresh");
+    } catch (error) {
+      if (generation === feeGeneration) qs("[data-account-fee-status]").textContent = error.message;
+    }
+  }
+  async function changeFee(action) {
+    const selection = selectedFeeContext(), generation = feeGeneration;
+    if (feeBusy || !selection.account || !selection.market) return;
+    const body = {...selection, action};
+    if (action === "owner_observed") {
+      body.maker_percent = qs("[data-maker-percent]").value.trim();
+      body.taker_percent = qs("[data-taker-percent]").value.trim();
+      body.confirmed = qs("[data-confirm-owner-fee]").checked;
+      if (!body.confirmed || !body.maker_percent || !body.taker_percent) {
+        qs("[data-account-fee-status]").textContent = "نرخ‌های واقعی مشاهده‌شده و تأیید را تکمیل کنید.";
+        return;
+      }
+    } else if (feeAdapter === "lbank" && !feeRefreshAuthorized) {
+      body.confirm_v3_read_only = window.confirm("آیا کلید این حساب، کلید LBank V3 است و اجازه دریافت فقط‌خواندنی کارمزد را می‌دهید؟");
+      if (!body.confirm_v3_read_only) return;
+    }
+    feeBusy = true;
+    const refresh = qs("[data-refresh-fee]"), save = qs("[data-save-owner-fee]");
+    refresh.disabled = save.disabled = true;
+    qs("[data-account-fee-status]").textContent = "در حال ثبت یا دریافت کارمزد…";
+    try {
+      const result = await api(appPath("/api/v1/manual/fee/"), {method:"POST", body:JSON.stringify(body)});
+      if (generation !== feeGeneration) return;
+      invalidateFixedLoss("کارمزد تغییر کرد؛ Fix Loss را دوباره محاسبه کنید.");
+      renderFeeStatus(result.fee);
+    } catch (error) {
+      if (generation === feeGeneration) qs("[data-account-fee-status]").textContent = error.message;
+    } finally {
+      feeBusy = false;
+      save.disabled = false;
+      if (generation === feeGeneration) refresh.disabled = false;
+    }
   }
 
   let fixedLossGeneration = 0, fixedLossApplied = null, fixedLossSignature = "";
@@ -979,6 +1058,7 @@
   qs("[data-account-select]")?.addEventListener("change", () => {
     invalidateFixedLoss("حساب تغییر کرد؛ Fix Loss را دوباره محاسبه کنید.");
     state.market = null;
+    resetFeeStatus();
     loadBalance();
     updateEntryNote();
     const chart=qs("[data-newtrade-chart]");chartRequests.set(chart,(chartRequests.get(chart)||0)+1);chartInFlight.delete(chart);
@@ -1011,6 +1091,8 @@
     syncFixedLoss();
   });
   qs("[data-fix-loss-apply]")?.addEventListener("click", applyFixedLoss);
+  qs("[data-refresh-fee]")?.addEventListener("click", () => changeFee("refresh"));
+  qs("[data-save-owner-fee]")?.addEventListener("click", () => changeFee("owner_observed"));
   window.addEventListener("hashchange", route);
   document.addEventListener("visibilitychange", restartPolling);
 

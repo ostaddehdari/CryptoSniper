@@ -107,6 +107,20 @@
           </div>
           <input type="hidden" name="market" data-market-hidden required>
         </label>
+        <section class="s24-panel" aria-label="کارمزد حساب">
+          <div class="s24-panel-head"><strong>کارمزد حساب و بازار</strong><button type="button" class="s24-button ghost" data-refresh-fee disabled>همگام‌سازی کارمزد</button></div>
+          <p class="s24-muted" data-account-fee-status role="status" aria-live="polite">ابتدا حساب و بازار را انتخاب کنید.</p>
+          <details data-owner-fee-panel hidden>
+            <summary>ثبت نرخ مشاهده‌شده در حساب صرافی (فقط پیش‌نمایش)</summary>
+            <div class="s24-form-row">
+              <label>Maker (%)<input data-maker-percent inputmode="decimal" autocomplete="off" dir="ltr" placeholder="درصد واقعی Maker"></label>
+              <label>Taker (%)<input data-taker-percent inputmode="decimal" autocomplete="off" dir="ltr" placeholder="درصد واقعی Taker"></label>
+            </div>
+            <label class="s24-check"><input type="checkbox" data-confirm-owner-fee>این دو نرخ واقعی را در صفحه کارمزد حساب خودم برای همین بازار مشاهده کردم.</label>
+            <button type="button" class="s24-button ghost" data-save-owner-fee>ثبت نرخ برای پیش‌نمایش</button>
+            <small class="s24-muted">نرخ دستی به معنی تأیید API نیست و سفارش واقعی را فعال نمی‌کند. هیچ نرخ پیش‌فرضی استفاده نمی‌شود.</small>
+          </details>
+        </section>
         <div class="s24-form-row"><label>جهت<select name="side"><option value="long">Long</option><option value="short">Short</option></select></label><label>مبلغ ورود<input name="capital" type="number" min="1" step="1" required></label></div>
         <label>روش ورود<select name="entry_mode"><option value="limit">Limit · قیمت مشخص</option><option value="market">Market · قیمت تازه برآوردی</option></select></label>
         <p class="s24-muted" data-entry-mode-note>Limit: ابتدا پیش‌نویس ساخته می‌شود؛ هیچ سفارش واقعی ارسال نمی‌شود.</p>

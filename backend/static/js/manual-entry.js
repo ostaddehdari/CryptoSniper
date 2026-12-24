@@ -124,7 +124,7 @@
     const cash = Number(capital?.value), fee = Number(context?.market?.taker_fee);
     const step = Number(context?.market?.lot_step);
     if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(stop) || stop <= 0 ||
-        !Number.isFinite(fee) || fee < 0 || !Number.isFinite(step) || step <= 0 ||
+        context?.market?.taker_fee == null || !Number.isFinite(fee) || fee < 0 || !Number.isFinite(step) || step <= 0 ||
         !Number.isFinite(cash) || cash <= 0) {
       feePreview.textContent = "برای برآورد کارمزد و حجم، قیمت ورود، SL، سرمایه و بازار با نرخ کارمزد معلوم لازم است.";
       return;

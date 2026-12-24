@@ -13,6 +13,7 @@ from apps.exchanges.adapters import (
     UnsupportedOperationError,
     get_adapter,
 )
+from apps.exchanges.fees import store_fee
 from apps.exchanges.live_orders import execute_live_spot_order, queue_live_spot_order
 from apps.exchanges.market_wire import MarketIntent
 from apps.exchanges.models import (
@@ -142,9 +143,11 @@ def _live_account(owner):
             "amount_step": D("0.0001"),
             "price_step": D("0.01"),
             "min_notional": D("10"),
-            "taker_fee": D("0.001"),
+            "taker_fee": None,
         },
     )
+    # Synthetic authenticated rate evidence for the isolated transport fixture.
+    store_fee(account, market, maker=D("0.001"), taker=D("0.001"), source="nobitex_api")
     for asset, amount in ((base, D("1")), (quote, D("1000"))):
         BalanceSnapshot.objects.create(
             exchange_account=account,

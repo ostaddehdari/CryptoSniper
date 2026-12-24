@@ -22,6 +22,7 @@ from .adapters import (
     UnsupportedOperationError,
     get_adapter,
 )
+from .fees import SCOPED_PROVIDERS, require_fee
 from .market_wire import MarketIntent
 from .models import LiveSpotOrder, UserExchangeAccount
 from .security import get_account_credentials
@@ -64,8 +65,7 @@ def validate_live_spot_intent(account, market, *, side, amount, price):
         raise ValidationError("Tick Size بازار همگام نشده است.")
     if not market.min_notional or market.min_notional <= 0:
         raise ValidationError("Min Notional بازار همگام نشده است.")
-    if market.taker_fee is None or not Decimal("0") <= market.taker_fee < Decimal("1"):
-        raise ValidationError("کارمزد بازار مشخص نیست؛ ابتدا حساب را همگام‌سازی کنید.")
+    fee_rate = require_fee(account, market, for_execution=True).taker_fee
     if not market.synced_at or market.synced_at < timezone.now() - timedelta(minutes=15):
         raise ValidationError("قواعد بازار تازه نیست؛ ابتدا حساب را همگام‌سازی کنید.")
     if amount % market.amount_step:
@@ -89,7 +89,7 @@ def validate_live_spot_intent(account, market, *, side, amount, price):
     if not balance or balance.captured_at < timezone.now() - timedelta(minutes=15):
         raise ValidationError("موجودی تازه نیست؛ ابتدا حساب صرافی را همگام‌سازی کنید.")
     if side == "buy":
-        required = notional * (Decimal("1") + market.taker_fee)
+        required = notional * (Decimal("1") + fee_rate)
     else:
         required = amount
     if balance.free_balance < required:
@@ -147,8 +147,9 @@ def _market_worker_preflight(adapter, order):
     if remaining > 0:
         raise ValidationError("market_depth_insufficient")
     asset = order.market.quote_asset.symbol if side == "buy" else order.market.base_asset.symbol
+    fee_rate = require_fee(order.account, order.market, for_execution=True).taker_fee
     required = (
-        order.amount * ceiling * (Decimal("1") + order.market.taker_fee)
+        order.amount * ceiling * (Decimal("1") + fee_rate)
         if side == "buy"
         else order.amount
     )
@@ -200,6 +201,7 @@ def queue_live_spot_order(owner, account, cleaned):
         amount=cleaned["amount"],
         price=cleaned["price"],
     )
+    approved_fee = require_fee(account, market, for_execution=True)
     if LiveSpotOrder.objects.filter(
         account=account, state__in=("submitting", "uncertain")
     ).exists():
@@ -262,16 +264,18 @@ def queue_live_spot_order(owner, account, cleaned):
             side="buy",
             state__in=("pending", "submitting", "open", "partial", "uncertain"),
         ).select_related("market"):
-            fee = pending.market.taker_fee
-            if not pending.price or fee is None or not Decimal("0") <= fee < Decimal("1"):
+            fee = require_fee(account, pending.market, for_execution=True).taker_fee
+            if not pending.price:
                 raise ValidationError("رزرو سفارش خرید قبلی نامشخص است؛ تطبیق لازم است.")
+            if pending.approved_fee_rate is not None:
+                fee = max(fee, pending.approved_fee_rate)
             reserved += (pending.amount - pending.filled_amount) * pending.price * (1 + fee)
         balance = (
             account.balance_snapshots.filter(asset_id=market.quote_asset_id, wallet_scope="spot")
             .order_by("-captured_at")
             .first()
         )
-        if balance.free_balance < amount * price * (1 + market.taker_fee) + reserved:
+        if balance.free_balance < amount * price * (1 + approved_fee.taker_fee) + reserved:
             raise ValidationError("موجودی آزاد پس از رزرو سفارش‌های خرید کافی نیست.")
     if cleaned["side"] == "sell":
         # The snapshot may not yet reflect durable but unsubmitted sell intents.
@@ -314,6 +318,8 @@ def queue_live_spot_order(owner, account, cleaned):
         order_type=order_type,
         amount=amount,
         price=price,
+        approved_fee_rate=approved_fee.taker_fee,
+        approved_fee_source=approved_fee.source,
     )
     return order, True
 
@@ -375,6 +381,13 @@ def _save_provider_money(order, receipt):
     order.filled_quote = receipt.filled_quote
 
 
+def _check_approved_fee(account, order):
+    if account.exchange.adapter_code in SCOPED_PROVIDERS:
+        fee = require_fee(account, order.market, for_execution=True)
+        if order.approved_fee_rate != fee.taker_fee or order.approved_fee_source != fee.source:
+            raise ValidationError("fee_confirmation_changed")
+
+
 def execute_live_spot_order(order_id):
     with transaction.atomic():
         order = (
@@ -400,6 +413,7 @@ def execute_live_spot_order(order_id):
             return {"status": "failed"}
         try:
             require_approved_live_spot_provider(order.account)
+            _check_approved_fee(order.account, order)
             if order.order_type == "market" and timezone.now() > order.created_at + timedelta(
                 seconds=120
             ):
@@ -451,6 +465,7 @@ def execute_live_spot_order(order_id):
                 or current.credential_key_version != order.account.credential_key_version
             ):
                 raise ValidationError("credential_changed")
+            _check_approved_fee(current, order)
             _validate_order_intent(
                 current,
                 order.market,

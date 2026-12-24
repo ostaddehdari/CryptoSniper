@@ -13,6 +13,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
 from apps.accounts.security import session_api_required
+from apps.exchanges.fees import require_fee
 from apps.exchanges.models import (
     BalanceSnapshot,
     ExchangeMarket,
@@ -65,7 +66,9 @@ def _reserved(account, market):
         side="buy",
         state__in=("pending", "submitting", "open", "partial", "uncertain"),
     ).select_related("market"):
-        fee = order.market.taker_fee
+        fee = require_fee(account, order.market, for_execution=True).taker_fee
+        if order.approved_fee_rate is not None:
+            fee = max(fee, order.approved_fee_rate)
         if (
             not order.price
             or fee is None
@@ -139,9 +142,9 @@ def api_fix_loss(request):
             or market.amount_step <= ZERO
             or not market.min_notional
             or market.min_notional <= ZERO
-            or market.taker_fee is None
         ):
-            raise ValidationError("گام‌ها، حداقل سفارش یا کارمزد بازار نامعلوم است.")
+            raise ValidationError("گام‌ها یا حداقل سفارش بازار نامعلوم است.")
+        fee = require_fee(account, market, now=now)
         entry, stop = data["entry"], data["stop"]
         with localcontext() as ctx:
             ctx.prec = 60
@@ -165,7 +168,7 @@ def api_fix_loss(request):
             stop=stop,
             available=available,
             loss_budget=budget,
-            taker_fee=market.taker_fee,
+            taker_fee=fee.taker_fee,
             lot_step=market.amount_step,
             min_notional=market.min_notional,
             min_amount=market.min_amount,
@@ -183,7 +186,9 @@ def api_fix_loss(request):
                 "available_usdt": format(available, "f"),
                 "historical_gross_notional": format(gross, "f"),
                 "balance_captured_at": balance.captured_at.isoformat(),
-                "fee_rate": format(market.taker_fee, "f"),
+                "fee_rate": format(fee.taker_fee, "f"),
+                "fee_source": fee.source,
+                "fee_verified": fee.verified,
                 "advisory_only": True,
                 "execution_enabled": False,
             }

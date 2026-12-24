@@ -16,6 +16,7 @@
         <div class="s24-fact"><span>Notional</span><strong>{{ snapshot.notional|money_display:snapshot.quote_asset }}</strong></div>
         <div class="s24-fact"><span>اهرم</span><strong>{{ snapshot.leverage }}x</strong></div>
         <div class="s24-fact"><span>کارمزد ورودی تخمینی</span><strong>{{ snapshot.estimated_entry_fee|money_display:snapshot.quote_asset }}</strong></div>
+        {% if snapshot.fee_source == "owner_observed" %}<p class="s24-notice">نرخ کارمزد را مالک حساب از داشبورد صرافی وارد کرده؛ فقط برای پیش‌نمایش است، نه سفارش واقعی.</p>{% elif snapshot.fee_verified %}<p class="s24-muted">نرخ کارمزد اختصاصی از API حساب دریافت شده است.</p>{% endif %}
         <div class="s24-fact"><span>وثیقه و کارمزد</span><strong>{{ snapshot.estimated_collateral_and_entry_fee|money_display:snapshot.quote_asset }}</strong></div>
       </div>
     </article>

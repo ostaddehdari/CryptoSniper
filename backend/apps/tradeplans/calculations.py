@@ -6,6 +6,7 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
+from apps.exchanges.fees import require_fee
 from apps.exchanges.models import BalanceSnapshot
 
 from .fixed_loss_math import quantity_for_capital
@@ -98,9 +99,8 @@ def build_preview(data, now=None):
         _market_multiple(price, market.price_step)
     if not market.amount_step or market.amount_step <= ZERO:
         raise ValidationError("Lot Step بازار نامعلوم است.")
-    if market.taker_fee is None or not (ZERO <= market.taker_fee < Decimal("1")):
-        raise ValidationError("نرخ کارمزد این بازار نامشخص است.")
-    fee_rate = market.taker_fee
+    fee = require_fee(account, market, now=now)
+    fee_rate = fee.taker_fee
     # capital is collateral/cash to allocate including estimated entry fee.
     # Spot: notional+fee <=capital. Margin: notional/leverage+fee <=capital.
     # Mainnet Market quantity is calculated against the adverse reference band,
@@ -179,6 +179,7 @@ def build_preview(data, now=None):
         "quote_free_balance": text(latest.free_balance),
         "quote_asset": market.quote_asset.symbol,
         "fees_are_estimates": True,
+        **fee.payload(),
         "trailing_sl": bool(data.get("trailing_sl")),
         "percentage_trailing": bool(data.get("percentage_trailing")),
         "trailing_trigger": trigger,

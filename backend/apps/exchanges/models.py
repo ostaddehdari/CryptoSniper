@@ -264,6 +264,8 @@ class LiveSpotOrder(models.Model):
         max_digits=32, decimal_places=16, null=True, blank=True
     )
     provider_fee_asset = models.CharField(max_length=32, blank=True)
+    approved_fee_rate = models.DecimalField(max_digits=18, decimal_places=12, null=True, blank=True)
+    approved_fee_source = models.CharField(max_length=32, blank=True, default="")
     filled_quote = models.DecimalField(max_digits=32, decimal_places=16, null=True, blank=True)
     state = models.CharField(max_length=16, choices=State.choices, default=State.PENDING)
     error_code = models.CharField(max_length=50, blank=True)
@@ -330,3 +332,33 @@ class SandboxMarketProbe(models.Model):
 
     def __str__(self):
         return f"Sandbox Market · {self.side} · {self.state}"
+
+
+class AccountMarketFee(models.Model):
+    """Account-scoped Spot fee evidence, independent of public market refresh."""
+
+    account = models.ForeignKey(
+        UserExchangeAccount, on_delete=models.CASCADE, related_name="market_fee_snapshots"
+    )
+    market = models.ForeignKey(
+        ExchangeMarket, on_delete=models.CASCADE, related_name="account_fee_snapshots"
+    )
+    source = models.CharField(max_length=32)
+    maker_fee = models.DecimalField(max_digits=18, decimal_places=12)
+    taker_fee = models.DecimalField(max_digits=18, decimal_places=12)
+    credential_fingerprint = models.CharField(max_length=64, editable=False)
+    observed_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("account", "market", "source"), name="account_market_fee_source_unique"
+            ),
+            models.CheckConstraint(
+                condition=Q(maker_fee__gte=0, maker_fee__lt=1, taker_fee__gt=0, taker_fee__lt=1),
+                name="account_market_fee_valid_rates",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Account market fee {self.pk}: {self.source}"

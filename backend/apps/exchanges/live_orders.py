@@ -148,11 +148,7 @@ def _market_worker_preflight(adapter, order):
         raise ValidationError("market_depth_insufficient")
     asset = order.market.quote_asset.symbol if side == "buy" else order.market.base_asset.symbol
     fee_rate = require_fee(order.account, order.market, for_execution=True).taker_fee
-    required = (
-        order.amount * ceiling * (Decimal("1") + fee_rate)
-        if side == "buy"
-        else order.amount
-    )
+    required = order.amount * ceiling * (Decimal("1") + fee_rate) if side == "buy" else order.amount
     balances = {balance.asset: balance.free for balance in adapter.fetch_balance()}
     if balances.get(asset, Decimal("0")) < required:
         raise ValidationError("market_free_balance_insufficient")

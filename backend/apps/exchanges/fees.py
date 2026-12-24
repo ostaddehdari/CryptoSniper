@@ -83,10 +83,9 @@ def _rate(value, *, taker):
 
 
 def _fresh(row, account, now):
-    return (
-        row.credential_fingerprint == _fingerprint(account)
-        and now - FEE_TTL <= row.observed_at <= now + timedelta(seconds=5)
-    )
+    return row.credential_fingerprint == _fingerprint(
+        account
+    ) and now - FEE_TTL <= row.observed_at <= now + timedelta(seconds=5)
 
 
 def require_fee(account, market, *, for_execution=False, now=None):
@@ -120,8 +119,7 @@ def require_fee(account, market, *, for_execution=False, now=None):
         )
     if for_execution and owner and _fresh(owner, account, now):
         raise FeeUnavailable(
-            "نرخ ثبت‌شده توسط شما فقط برای پیش‌نمایش است؛ "
-            "ارسال واقعی نیازمند نرخ تأییدشده API است.",
+            "نرخ ثبت‌شده توسط شما فقط برای پیش‌نمایش است؛ ارسال واقعی نیازمند نرخ تأییدشده API است.",
             code="fee_owner_preview_only",
         )
     if provider or owner:
@@ -206,12 +204,15 @@ def refresh_provider_fee(account, market, *, confirm_v3=False):
             "نرخ حدسی ذخیره نمی‌شود.",
             code="fee_contract_unavailable",
         )
-    if not confirm_v3 and not AccountMarketFee.objects.filter(
-        account=account,
-        market=market,
-        source="lbank_v3",
-        credential_fingerprint=_fingerprint(account),
-    ).exists():
+    if (
+        not confirm_v3
+        and not AccountMarketFee.objects.filter(
+            account=account,
+            market=market,
+            source="lbank_v3",
+            credential_fingerprint=_fingerprint(account),
+        ).exists()
+    ):
         raise FeeUnavailable(
             "برای دریافت کارمزد LBank ابتدا استفاده از کلید V3 فقط‌خواندنی را تأیید کنید.",
             code="fee_v3_confirmation_required",

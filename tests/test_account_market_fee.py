@@ -75,7 +75,8 @@ def test_owner_fee_only_preview_never_live(client, django_user_model):
     assert (
         client.post(
             url, {**data, "taker_percent": "0"}, content_type="application/json"
-        ).status_code == 422
+        ).status_code
+        == 422
     )
     response = client.post(url, data, content_type="application/json")
     assert response.status_code == 200, response.content

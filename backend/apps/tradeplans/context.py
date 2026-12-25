@@ -23,6 +23,7 @@ from apps.exchanges.fees import (
     store_fee,
 )
 from apps.exchanges.models import BalanceSnapshot, ExchangeMarket, UserExchangeAccount
+from apps.exchanges.preview_balance import BalanceUnavailable, ensure_preview_balance
 from apps.marketdata.feeds import get_quote
 
 
@@ -84,6 +85,7 @@ def manual_context(request):
             "market": {
                 "id": market.pk,
                 "symbol": market.symbol,
+                "quote_asset": market.quote_asset.symbol,
                 "market_type": market.market_type,
                 "tick_size": str(market.price_step) if market.price_step else None,
                 "lot_step": str(market.amount_step) if market.amount_step else None,
@@ -100,12 +102,66 @@ def manual_context(request):
                     "free": str(balance.free_balance),
                     "asset": market.quote_asset.symbol,
                     "captured_at": balance.captured_at.isoformat(),
-                    "stale": balance.captured_at < timezone.now() - timedelta(minutes=15),
+                    "stale": not (
+                        timezone.now() - timedelta(minutes=15)
+                        <= balance.captured_at
+                        <= timezone.now() + timedelta(seconds=5)
+                    ),
                 }
                 if balance
                 else None
             ),
             "distances": distances,
+            "execution_enabled": False,
+        }
+    )
+
+
+@session_api_required
+@never_cache
+@require_POST
+def manual_balance(request):
+    """Owner-scoped authenticated quote wallet read; never place an order."""
+    if request.content_type != "application/json":
+        return JsonResponse({"error": "application/json لازم است."}, status=415)
+    try:
+        data = json.loads(request.body)
+        if not isinstance(data, dict):
+            raise ValueError
+        account_id, market_id = int(data["account"]), int(data["market"])
+        if not 0 < account_id <= 9223372036854775807 or not 0 < market_id <= 9223372036854775807:
+            raise ValueError
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return JsonResponse({"error": "شناسه حساب و بازار معتبر نیست."}, status=400)
+    account = (
+        UserExchangeAccount.objects.for_user(request.user)
+        .filter(pk=account_id, status__in=("connected", "restricted"), permissions__can_read=True)
+        .select_related("exchange")
+        .first()
+    )
+    if account is None:
+        return JsonResponse({"error": "حساب مجاز پیدا نشد."}, status=404)
+    market = (
+        ExchangeMarket.objects.filter(
+            pk=market_id, exchange=account.exchange, active=True, market_type="spot"
+        )
+        .select_related("quote_asset")
+        .first()
+    )
+    if market is None:
+        return JsonResponse({"error": "بازار Spot همان حساب لازم است."}, status=404)
+    try:
+        balance = ensure_preview_balance(account, market, force=data.get("force") is True)
+    except BalanceUnavailable as error:
+        return JsonResponse({"error": error.messages[0], "code": error.code}, status=422)
+    return JsonResponse(
+        {
+            "balance": {
+                "free": str(balance.free_balance),
+                "asset": market.quote_asset.symbol,
+                "captured_at": balance.captured_at.isoformat(),
+                "stale": False,
+            },
             "execution_enabled": False,
         }
     )

@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from .live_orders import execute_live_spot_order, reconcile_live_spot_order
 from .models import Exchange, LiveSpotOrder, UserExchangeAccount
+from .preview_balance import refresh_account_quote_balances
 from .services import refresh_managed_balances, refresh_public_market_catalog
 from .services import sync_exchange_account as run_sync
 
@@ -133,6 +134,44 @@ def refresh_public_catalog(exchange_id):
         return {"status": "ok", "market_count": count}
     except Exception:
         logger.warning("Public market catalog read failed", extra={"exchange_id": exchange_id})
+        return {"status": "unavailable"}
+    finally:
+        cache.delete(key)
+
+
+
+@shared_task(name="exchanges.refresh_connected_quotes", time_limit=30)
+def refresh_connected_quotes():
+    """Schedule bounded round-robin reads even without an open trade."""
+    accounts = UserExchangeAccount.objects.filter(
+        environment="live",
+        status__in=("connected", "restricted"),
+        permissions__can_read=True,
+        exchange__enabled=True,
+        exchange__adapter_code__in=("nobitex", "bitunix", "lbank"),
+    ).exclude(credentials_encrypted="")
+    cursor_key = "exchanges:quote-refresh:cursor"
+    cursor = cache.get(cursor_key, 0)
+    ids = list(accounts.filter(pk__gt=cursor).order_by("pk").values_list("pk", flat=True)[:25])
+    if not ids and cursor:
+        ids = list(accounts.order_by("pk").values_list("pk", flat=True)[:25])
+    cache.set(cursor_key, ids[-1] if len(ids) == 25 else 0, timeout=86400)
+    for account_id in ids:
+        refresh_connected_quote_account.apply_async(
+            args=[account_id], queue="maintenance", expires=100
+        )
+    return {"scheduled": len(ids)}
+
+
+@shared_task(name="exchanges.refresh_connected_quote_account", soft_time_limit=40, time_limit=45)
+def refresh_connected_quote_account(account_id):
+    key = f"exchanges:quote-refresh:{account_id}"
+    if not cache.add(key, 1, timeout=100):
+        return {"status": "busy"}
+    try:
+        return {"status": refresh_account_quote_balances(account_id)}
+    except Exception:
+        logger.warning("Connected quote balance read failed", extra={"account_id": account_id})
         return {"status": "unavailable"}
     finally:
         cache.delete(key)

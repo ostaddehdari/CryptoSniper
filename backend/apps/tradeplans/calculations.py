@@ -124,7 +124,12 @@ def build_preview(data, now=None):
         raise ValidationError("سرمایه اختصاص‌یافته برای کارمزد و حجم کافی نیست.")
     latest = require_quote_balance(account, market, now)
     if latest.free_balance < required_cash:
-        raise ValidationError("موجودی آزاد Quote برای سرمایه انتخاب‌شده کافی نیست.")
+        unit = market.quote_asset.symbol
+        raise ValidationError(
+            f"موجودی آزاد {unit}: {text(latest.free_balance)}؛ مبلغ لازم با کارمزد: "
+            f"{text(required_cash)} {unit}. موجودی کافی نیست.",
+            code="balance_insufficient",
+        )
     # Preserve existing allocations; optional fourth target gets the final 70%.
     percentage = [Decimal("10")] * (len(targets) - 1) + [
         HUNDRED - Decimal("10") * (len(targets) - 1)

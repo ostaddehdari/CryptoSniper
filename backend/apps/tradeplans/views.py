@@ -366,7 +366,9 @@ def api_create(request):
     except (FeeUnavailable, BalanceUnavailable) as error:
         return JsonResponse({"error": error.messages[0], "code": error.code}, status=422)
     except ValidationError as e:
-        return JsonResponse({"error": str(e)}, status=422)
+        return JsonResponse(
+            {"error": "؛ ".join(e.messages), "code": getattr(e, "code", None)}, status=422
+        )
     except (ValueError, IntegrityError) as e:
         return JsonResponse({"error": str(e)}, status=400)
 
@@ -387,7 +389,11 @@ def api_confirm(request, pk):
         return JsonResponse({"plan": _serialized(plan)})
     except (FeeUnavailable, BalanceUnavailable) as error:
         return JsonResponse({"error": error.messages[0], "code": error.code}, status=422)
-    except (ValueError, ValidationError) as e:
+    except ValidationError as e:
+        return JsonResponse(
+            {"error": "؛ ".join(e.messages), "code": getattr(e, "code", None)}, status=400
+        )
+    except ValueError as e:
         return JsonResponse({"error": str(e)}, status=400)
 
 
@@ -413,6 +419,8 @@ def api_edit(request, pk):
     except (FeeUnavailable, BalanceUnavailable) as error:
         return JsonResponse({"error": error.messages[0], "code": error.code}, status=422)
     except ValidationError as error:
-        return JsonResponse({"error": str(error)}, status=422)
+        return JsonResponse(
+            {"error": "؛ ".join(error.messages), "code": getattr(error, "code", None)}, status=422
+        )
     except ValueError as error:
         return JsonResponse({"error": str(error)}, status=400)

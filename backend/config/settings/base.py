@@ -248,6 +248,11 @@ CELERY_BEAT_SCHEDULE["connected-public-market-catalogs"] = {
     "schedule": 120.0,
     "options": {"queue": "maintenance", "expires": 100},
 }
+CELERY_BEAT_SCHEDULE["connected-spot-quote-balances"] = {
+    "task": "exchanges.refresh_connected_quotes",
+    "schedule": 120.0,
+    "options": {"queue": "maintenance", "expires": 100},
+}
 CELERY_BEAT_SCHEDULE["managed-spot-balances"] = {
     "task": "exchanges.refresh_managed_balances",
     "schedule": 120.0,

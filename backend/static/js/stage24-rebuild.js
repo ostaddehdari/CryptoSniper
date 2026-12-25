@@ -776,6 +776,7 @@
 
   let feeGeneration = 0, feeAdapter = "", feeRefreshAuthorized = false;
   const feeRequests = new Map();
+  const quoteBalanceRequests = new Map();
   function selectedFeeContext() {
     return {account: qs("[data-account-select]")?.value || "", market: String(state.market?.id || "")};
   }
@@ -794,6 +795,8 @@
     feeRefreshAuthorized = false;
     const button = qs("[data-refresh-fee]");
     if (button) button.disabled = true;
+    qs("[data-refresh-quote-balance]").disabled = true;
+    qs("[data-quote-balance-status]").textContent = "ابتدا حساب و بازار را انتخاب کنید.";
     const save = qs("[data-save-owner-fee]");
     if (save) save.disabled = false;
     const panel = qs("[data-owner-fee-panel]");
@@ -816,11 +819,51 @@
       qs("[data-owner-fee-panel]").hidden = !["nobitex", "bitunix", "lbank"].includes(feeAdapter);
       qs("[data-refresh-fee]").disabled = !["nobitex", "bitunix", "lbank"].includes(feeAdapter);
       renderFeeStatus(result.fee);
+      renderQuoteBalance(result.balance, result.market?.quote_asset);
+      const canReadQuote = ["nobitex", "bitunix", "lbank"].includes(feeAdapter) &&
+        result.market?.market_type === "spot";
+      qs("[data-refresh-quote-balance]").disabled = !canReadQuote;
+      if (canReadQuote && (!result.balance || result.balance.stale)) await changeQuoteBalance(false);
+      if (generation !== feeGeneration) return;
       if (feeRefreshAuthorized && !result.fee?.fee_verified) await changeFee("refresh");
     } catch (error) {
       if (generation === feeGeneration) qs("[data-account-fee-status]").textContent = error.message;
     }
   }
+  function renderQuoteBalance(balance, unit="") {
+    const status = qs("[data-quote-balance-status]");
+    status.textContent = balance
+      ? "آزاد: " + n(balance.free) + " " + balance.asset +
+        (balance.stale ? " · قدیمی" : " · تازه") + " · " + faDate(balance.captured_at)
+      : "موجودی آزاد " + unit + " دریافت نشده است.";
+  }
+
+  async function changeQuoteBalance(force=true) {
+    const selection = selectedFeeContext(), generation = feeGeneration;
+    if (!selection.account || !selection.market) return;
+    if (quoteBalanceRequests.has(generation)) return quoteBalanceRequests.get(generation);
+    const button = qs("[data-refresh-quote-balance]");
+    button.disabled = true;
+    qs("[data-quote-balance-status]").textContent = "در حال دریافت موجودی واقعی…";
+    const pending = (async () => {
+      try {
+        const result = await api(appPath("/api/v1/manual/balance/"), {
+          method: "POST", body: JSON.stringify({...selection, force})
+        });
+        if (generation !== feeGeneration) return;
+        renderQuoteBalance(result.balance);
+        loadBalance();
+      } catch (error) {
+        if (generation === feeGeneration) qs("[data-quote-balance-status]").textContent = error.message;
+      } finally {
+        quoteBalanceRequests.delete(generation);
+        if (generation === feeGeneration) button.disabled = false;
+      }
+    })();
+    quoteBalanceRequests.set(generation, pending);
+    return pending;
+  }
+
   async function changeFee(action) {
     const selection = selectedFeeContext(), generation = feeGeneration;
     if (!selection.account || !selection.market) return;
@@ -973,6 +1016,10 @@
         status.textContent = "در حال تکمیل همگام‌سازی کارمزد…";
         await feeRequests.get(selectedGeneration);
       }
+      if (quoteBalanceRequests.has(selectedGeneration)) {
+        status.textContent = "در حال تکمیل همگام‌سازی موجودی…";
+        await quoteBalanceRequests.get(selectedGeneration);
+      }
       if (selectedGeneration !== feeGeneration) throw new Error("حساب یا بازار تغییر کرد؛ دوباره ثبت کنید.");
       if (fixedLossApplied) {
         const expected = fixedLossApplied;
@@ -1106,6 +1153,7 @@
     syncFixedLoss();
   });
   qs("[data-fix-loss-apply]")?.addEventListener("click", applyFixedLoss);
+  qs("[data-refresh-quote-balance]")?.addEventListener("click", () => changeQuoteBalance(true));
   qs("[data-refresh-fee]")?.addEventListener("click", () => changeFee("refresh"));
   qs("[data-save-owner-fee]")?.addEventListener("click", () => changeFee("owner_observed"));
   window.addEventListener("hashchange", route);

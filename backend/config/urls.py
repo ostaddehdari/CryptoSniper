@@ -198,6 +198,7 @@ urlpatterns = [
     path("api/v1/inbox/<int:pk>/archive/", inbox_views.api_archive, name="api-inbox-archive"),
     path("api/v1/manual/context/", trade_context.manual_context, name="manual-context"),
     path("api/v1/manual/fee/", trade_context.manual_fee, name="manual-fee"),
+    path("api/v1/manual/balance/", trade_context.manual_balance, name="manual-balance"),
     path("api/v1/manual/fix-loss/", trade_fix_loss.api_fix_loss, name="manual-fix-loss"),
     path("api/v1/manual/plans/", plan_views.api_create, name="api-manual-create"),
     path("api/v1/manual/plans/<int:pk>/", plan_views.api_plan, name="api-manual-detail"),

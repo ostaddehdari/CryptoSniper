@@ -13,17 +13,19 @@
       <div class="s24-detail-facts">
         <div class="s24-fact"><span>سرمایه</span><strong>{{ snapshot.capital|money_display:snapshot.quote_asset }} {{ snapshot.quote_asset }}</strong></div>
         <div class="s24-fact"><span>Quantity محاسبه‌شده</span><strong>{{ snapshot.quantity }}</strong></div>
+        {% if snapshot.estimated_received_base %}<div class="s24-fact"><span>مقدار خالص دریافتی تخمینی</span><strong>{{ snapshot.estimated_received_base }}</strong></div><div class="s24-fact"><span>رزرو محافظه‌کارانه اجرای واقعی</span><strong>{{ snapshot.conservative_execution_reserve|money_display:snapshot.quote_asset }}</strong></div>{% endif %}
         <div class="s24-fact"><span>Notional</span><strong>{{ snapshot.notional|money_display:snapshot.quote_asset }}</strong></div>
         <div class="s24-fact"><span>اهرم</span><strong>{{ snapshot.leverage }}x</strong></div>
-        <div class="s24-fact"><span>کارمزد ورودی تخمینی</span><strong>{{ snapshot.estimated_entry_fee|money_display:snapshot.quote_asset }}</strong></div>
-        {% if snapshot.fee_source == "owner_observed" %}<p class="s24-notice">نرخ کارمزد را مالک حساب از داشبورد صرافی وارد کرده؛ فقط برای پیش‌نمایش است، نه سفارش واقعی.</p>{% elif snapshot.fee_verified %}<p class="s24-muted">نرخ کارمزد اختصاصی از API حساب دریافت شده است.</p>{% endif %}
-        <div class="s24-fact"><span>وثیقه و کارمزد</span><strong>{{ snapshot.estimated_collateral_and_entry_fee|money_display:snapshot.quote_asset }}</strong></div>
+        <div class="s24-fact"><span>کارمزد ورودی تخمینی</span><strong>{% if snapshot.estimated_entry_fee_asset %}{{ snapshot.estimated_entry_fee_amount|money_display:snapshot.estimated_entry_fee_asset }} {{ snapshot.estimated_entry_fee_asset }}{% else %}{{ snapshot.estimated_entry_fee|money_display:snapshot.quote_asset }}{% endif %}</strong></div>
+        {% if snapshot.fee_source == "owner_observed" %}<p class="s24-notice">نرخ کارمزد را مالک حساب از داشبورد صرافی وارد کرده؛ فقط برای پیش‌نمایش است، نه سفارش واقعی.</p>{% elif snapshot.fee_source == "bitunix_paid_history" %}<p class="s24-notice">نرخ از کارمزد پرداخت‌شده قبلی همین بازار محاسبه شده؛ نرخ فعلی حساب و مجوز اجرای واقعی نیست.</p>{% elif snapshot.fee_verified %}<p class="s24-muted">نرخ کارمزد اختصاصی از API حساب دریافت شده است.</p>{% endif %}
+        <div class="s24-fact"><span>مبلغ موردنیاز ارز پرداخت (با حاشیه)</span><strong>{{ snapshot.estimated_collateral_and_entry_fee|money_display:snapshot.quote_asset }}</strong></div>
       </div>
     </article>
     <article class="s24-panel">
       <div class="s24-panel-head"><h2>ورود و خروج</h2><span class="s24-status">RISK & EXITS</span></div>
       <div class="s24-detail-facts">
         <div class="s24-fact"><span>Entry</span><strong>{{ snapshot.entry_price }}</strong></div>
+        {% if snapshot.provider_market_amount %}<div class="s24-fact"><span>مقدار پیشنهادی در واحد API صرافی (پیش‌نمایش)</span><strong dir="ltr">{{ snapshot.provider_market_amount }} {{ snapshot.provider_market_amount_asset }}</strong></div>{% endif %}
         <div class="s24-fact"><span>روش ورود</span><strong>{% if snapshot.entry_mode == 'market' %}Market · قیمت برآوردی{% else %}Limit · قیمت مشخص{% endif %}</strong></div>
         <div class="s24-fact"><span>Stop Loss</span><strong>{{ snapshot.stop_loss }}</strong></div>
         <div class="s24-fact"><span>فاصله SL</span><strong>{{ snapshot.stop_distance_percent }}٪</strong></div>

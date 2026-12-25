@@ -52,9 +52,25 @@
     </article>
     <article class="s24-panel">
       <div class="s24-panel-head"><strong>آخرین موجودی</strong><span class="s24-muted">{% if account.last_sync_at %}{{ account.last_sync_at|date:'Y/m/d H:i' }}{% else %}همگام نشده{% endif %}</span></div>
-      {% if balances %}<div class="s24-trade-detail">{% for balance in balances %}<div class="s24-fact"><span>{{ balance.asset.symbol }}</span><strong>{% if balance.asset.symbol == 'USDT' %}{{ balance.total_balance|money_display:balance.asset.symbol }}{% else %}{{ balance.total_balance|floatformat:8 }}{% endif %}</strong><small>آزاد {% if balance.asset.symbol == 'USDT' %}{{ balance.free_balance|money_display:balance.asset.symbol }}{% else %}{{ balance.free_balance|floatformat:8 }}{% endif %} · قفل {% if balance.asset.symbol == 'USDT' %}{{ balance.locked_balance|money_display:balance.asset.symbol }}{% else %}{{ balance.locked_balance|floatformat:8 }}{% endif %}</small></div>{% endfor %}</div>{% else %}<div class="s24-empty-inline">پس از Sync، موجودی‌ها اینجا دیده می‌شوند.</div>{% endif %}
+      {% if balances %}<div class="s24-trade-detail">{% for balance in balances %}<div class="s24-fact"><span>{{ balance.asset.symbol }} · {{ balance.get_wallet_scope_display }}</span><strong>{% if balance.asset.symbol == 'USDT' %}{{ balance.total_balance|money_display:balance.asset.symbol }}{% else %}{{ balance.total_balance|floatformat:8 }}{% endif %}</strong><small>آزاد {% if balance.asset.symbol == 'USDT' %}{{ balance.free_balance|money_display:balance.asset.symbol }}{% else %}{{ balance.free_balance|floatformat:8 }}{% endif %} · قفل {% if balance.asset.symbol == 'USDT' %}{{ balance.locked_balance|money_display:balance.asset.symbol }}{% else %}{{ balance.locked_balance|floatformat:8 }}{% endif %} · {{ balance.captured_at|date:"Y/m/d H:i:s" }}</small></div>{% endfor %}</div>{% else %}<div class="s24-empty-inline">پس از Sync، موجودی‌ها اینجا دیده می‌شوند.</div>{% endif %}
     </article>
   </div>
+
+  {% if account.environment == "live" and account.permissions.can_read and account.status != "disabled" %}
+  {% if account.exchange.adapter_code == "nobitex" or account.exchange.adapter_code == "bitunix" %}
+  <div class="s24-panel">
+    <div class="s24-panel-head"><strong>اطلاعات تکمیلی حساب از صرافی</strong></div>
+    <form method="post" action="{% url 'exchange-account-activity' account.pk %}" class="s24-trade-form">{% csrf_token %}
+      {% if account.exchange.adapter_code == "bitunix" %}
+      <label>بازار Spot<input type="text" name="market_symbol" placeholder="BTC/USDT" maxlength="42" dir="ltr" required></label>
+      <p class="s24-muted">سفارش‌های اخیر، کارمزد پرداخت‌شده و نرخ مؤثر تاریخی؛ نه نرخ فعلی حساب.</p>
+      {% else %}
+      <p class="s24-muted">حجم و تعداد معاملات ماهانه و نرخ کارمزد گزارش‌شده بازار تتری و ریالی.</p>
+      {% endif %}
+      <button class="s24-button primary" type="submit">دریافت اطلاعات واقعی حساب</button>
+    </form>
+  </div>
+  {% endif %}{% endif %}
 
   <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><strong>بازارهای این صرافی</strong><span class="s24-status">{{ markets|length }} MARKET</span></div>

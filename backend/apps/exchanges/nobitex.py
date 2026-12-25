@@ -192,15 +192,45 @@ class NobitexAdapter(SpotAdapterBase):
 
     def fetch_balance(self):
         payload = self._request("GET", "/users/wallets/list", signed=True)
-        rows = payload.get("wallets", [])
-        result = []
+        rows = payload.get("wallets")
+        if not isinstance(rows, list):
+            raise InvalidProviderResponse("nobitex_invalid_wallets")
+        result, seen = [], set()
         for item in rows:
-            total = decimal(item.get("balance", 0), allow_zero=True)
-            blocked = decimal(item.get("blockedBalance", 0), allow_zero=True)
+            if not isinstance(item, dict):
+                raise InvalidProviderResponse("nobitex_wallet_invalid")
+            asset = str(item.get("currency") or "").upper()
+            if not asset or not asset.isascii() or not asset.replace("_", "").isalnum():
+                raise InvalidProviderResponse("nobitex_wallet_currency_invalid")
+            if asset in seen:
+                raise InvalidProviderResponse("nobitex_wallet_duplicate")
+            seen.add(asset)
+            total = decimal(item.get("balance"), allow_zero=True)
+            blocked = decimal(item.get("blockedBalance"), allow_zero=True)
             free = decimal(item.get("activeBalance", total - blocked), allow_zero=True)
-            balance = Balance(str(item.get("currency", "")).upper(), free, blocked)
-            if balance.asset and balance.total:
-                result.append(balance)
+            if free + blocked != total:
+                raise InvalidProviderResponse("nobitex_wallet_total_mismatch")
+            # A reported zero is evidence, not an absent wallet.
+            result.append(Balance(asset, free, blocked))
+        return result
+
+    def fetch_spot_profile_summary(self):
+        """Allowlisted account metrics only: never return personal profile data."""
+        payload = self._request("GET", "/users/profile", signed=True)
+        if payload.get("status") != "ok":
+            raise InvalidProviderResponse("nobitex_profile_invalid")
+        stats = payload.get("tradeStats")
+        result = {}
+        if isinstance(stats, dict):
+            for field in ("monthTradesTotal", "monthTradesCount"):
+                if stats.get(field) is not None:
+                    result[field] = decimal(stats[field], allow_zero=True)
+        for asset in ("USDT", "RLS"):
+            try:
+                maker, taker = profile_spot_fee(payload, asset)
+            except InvalidProviderResponse:
+                continue
+            result[asset] = {"maker": maker * 100, "taker": taker * 100}
         return result
 
     def fetch_markets(self):

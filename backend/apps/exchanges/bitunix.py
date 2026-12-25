@@ -9,6 +9,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from .adapters import (
+    Balance,
     InvalidProviderResponse,
     Market,
     Order,
@@ -86,7 +87,26 @@ class BitunixAdapter(SpotAdapterBase):
 
     def fetch_balance(self):
         payload = self._request("GET", "/api/spot/v1/user/account", signed=True)
-        return self._balance_rows(payload)
+        if not isinstance(payload, list):
+            raise InvalidProviderResponse("bitunix_invalid_account")
+        result, seen = [], set()
+        for item in payload:
+            if not isinstance(item, dict):
+                raise InvalidProviderResponse("bitunix_wallet_invalid")
+            asset = str(item.get("coin") or item.get("asset") or "").upper()
+            if (
+                not asset
+                or not asset.isascii()
+                or not asset.replace("_", "").isalnum()
+                or asset in seen
+            ):
+                raise InvalidProviderResponse("bitunix_wallet_currency_invalid")
+            seen.add(asset)
+            # Official balance is available; balanceLocked is separately in use.
+            free = decimal(item.get("balance", item.get("free")), allow_zero=True)
+            locked = decimal(item.get("balanceLocked", item.get("locked")), allow_zero=True)
+            result.append(Balance(asset, free, locked))
+        return result
 
     def fetch_markets(self):
         rows = self._request("GET", "/api/spot/v1/common/coin_pair/list")

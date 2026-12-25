@@ -251,6 +251,11 @@ urlpatterns = [
         name="exchange-account-detail",
     ),
     path(
+        "exchanges/<int:pk>/activity/",
+        exchange_views.exchange_account_activity,
+        name="exchange-account-activity",
+    ),
+    path(
         "exchanges/<int:pk>/sync/",
         exchange_views.request_account_sync,
         name="exchange-account-sync",

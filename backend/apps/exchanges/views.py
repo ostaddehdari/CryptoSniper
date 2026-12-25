@@ -4,6 +4,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import IntegrityError, transaction
 from django.http import JsonResponse
@@ -18,11 +19,12 @@ from apps.accounts.security import session_api_required, step_up_required
 from apps.tradeplans.models import ScheduledSpotAction
 from apps.tradeplans.scheduling import parse_owner_time, schedule_close
 
+from .account_activity import read_bitunix_activity, read_profile_summary
 from .adapters import AdapterError
 from .forms import ExchangeConnectionForm, LiveSpotOrderForm, NobitexCredentialReplacementForm
 from .live_orders import queue_live_spot_order
 from .manual_close import close_intent, signed_close, verify_close
-from .models import Exchange, LiveSpotOrder, UserExchangeAccount
+from .models import Exchange, ExchangeMarket, LiveSpotOrder, UserExchangeAccount
 from .security import revoke_account_credentials, rotate_account_credentials
 from .services import latest_balances
 from .tasks import live_spot_order, sync_exchange_account
@@ -142,6 +144,46 @@ def exchange_account_detail(request, pk):
         },
     )
 
+
+
+@login_required
+@never_cache
+@require_POST
+def exchange_account_activity(request, pk):
+    """Bounded, authenticated owner-only account statistics and paid fee history."""
+    account = _owned_account(request.user, pk)
+    provider = account.exchange.adapter_code
+    market = None
+    if provider == "bitunix":
+        symbol = request.POST.get("market_symbol", "").strip().upper()
+        market = get_object_or_404(
+            ExchangeMarket,
+            exchange=account.exchange,
+            symbol=symbol,
+            market_type="spot",
+            active=True,
+        )
+    elif provider != "nobitex":
+        return redirect("exchange-account-detail", pk=pk)
+    if not cache.add(f"exchange-account-activity:{account.pk}", 1, timeout=30):
+        messages.warning(request, "درخواست دیگری در جریان است؛ کمی صبر کنید.")
+        return redirect("exchange-account-detail", pk=pk)
+    try:
+        activity = (
+            read_bitunix_activity(account, market)
+            if market is not None
+            else read_profile_summary(account)
+        )
+    except (AdapterError, ValidationError, ImproperlyConfigured, ArithmeticError):
+        messages.error(
+            request, "اطلاعات تکمیلی از API حساب دریافت نشد؛ مجوز خواندن را بررسی کنید."
+        )
+        return redirect("exchange-account-detail", pk=pk)
+    return render(
+        request,
+        "exchanges/activity.html",
+        {"account": account, "market": market, "activity": activity, "nav": "exchanges"},
+    )
 
 @login_required
 @require_POST

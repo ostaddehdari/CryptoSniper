@@ -834,6 +834,8 @@
     const status = qs("[data-quote-balance-status]");
     status.textContent = balance
       ? "آزاد: " + n(balance.free) + " " + balance.asset +
+        (balance.locked != null ? " · قفل: " + n(balance.locked) : "") +
+        (balance.total != null ? " · کل: " + n(balance.total) : "") +
         (balance.stale ? " · قدیمی" : " · تازه") + " · " + faDate(balance.captured_at)
       : "موجودی آزاد " + unit + " دریافت نشده است.";
   }

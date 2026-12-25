@@ -199,8 +199,8 @@ def latest_balances(account):
     latest = {}
     queryset = account.balance_snapshots.select_related("asset").order_by("-captured_at", "asset")
     for snapshot in queryset:
-        latest.setdefault(snapshot.asset_id, snapshot)
-    return sorted(latest.values(), key=lambda item: item.asset.symbol)
+        latest.setdefault((snapshot.asset_id, snapshot.wallet_scope), snapshot)
+    return sorted(latest.values(), key=lambda item: (item.wallet_scope, item.asset.symbol))
 
 
 def refresh_managed_balances(account_id):

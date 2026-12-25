@@ -23,6 +23,7 @@ PROVIDER_SOURCES = {
     "bitunix": "bitunix_spot_api",
 }
 OWNER_SOURCE = "owner_observed"
+HISTORY_SOURCE = "bitunix_paid_history"
 FEE_TTL = timedelta(minutes=15)
 
 
@@ -173,9 +174,17 @@ def require_fee(account, market, *, for_execution=False, now=None):
             code="fee_owner_preview_only",
         )
     if account.exchange.adapter_code == "bitunix":
+        if not for_execution:
+            from .account_activity import historical_rates
+
+            history = historical_rates(account, market, now)
+            if history:
+                return FeeQuote(
+                    history["maker"], history["taker"], HISTORY_SOURCE, history["observed_at"], False
+                )
         raise FeeUnavailable(
-            "API رسمی Spot بیت‌یونیکس نرخ اختصاصی حساب را برنمی‌گرداند؛ "
-            "نرخ فعلی را از حساب صرافی برای پیش‌نمایش ثبت کنید.",
+            "نرخ فعلی Spot بیت‌یونیکس از API تأیید نشده است؛ "
+            "برای پیش‌نمایش کارمزد پرداخت‌شده اخیر را همگام کنید یا نرخ واقعی پنل را ثبت کنید.",
             code="fee_contract_unavailable",
         )
     if provider or owner:
@@ -194,6 +203,8 @@ def refresh_authorized(account, market):
         return False
     if account.exchange.adapter_code == "nobitex":
         return account.environment != "sandbox" and bool(_nobitex_family(market))
+    if account.exchange.adapter_code == "bitunix":
+        return account.environment == "live"
     return account.exchange.adapter_code == "lbank" and (
         "lbank_v3_read_only" in account.permissions.get("notes", [])
         or AccountMarketFee.objects.filter(
@@ -217,9 +228,9 @@ def ensure_preview_fee(account, market):
     try:
         return require_fee(account, market)
     except FeeUnavailable as error:
-        if error.code not in {"fee_missing", "fee_stale"} or not refresh_authorized(
-            account, market
-        ):
+        if error.code not in {
+            "fee_missing", "fee_stale", "fee_contract_unavailable"
+        } or not refresh_authorized(account, market):
             raise
     from .adapters import AdapterError
 
@@ -234,7 +245,9 @@ def ensure_preview_fee(account, market):
             ) from error
     try:
         refresh_provider_fee(account, market)
-    except (AdapterError, ImproperlyConfigured) as error:
+    except FeeUnavailable:
+        raise
+    except (AdapterError, ImproperlyConfigured, ValidationError) as error:
         raise FeeUnavailable(
             "API کارمزد حساب پاسخ معتبر نداد؛ نرخ جدید ذخیره نشد.",
             code="fee_provider_unavailable",
@@ -262,6 +275,8 @@ def fee_status(account, market):
             if quote.verified
             else "کارمزد برآوردی است؛ نرخ ثبت‌شده دستی مجوز ارسال سفارش واقعی نیست."
             if quote.source == OWNER_SOURCE
+            else "نرخ مؤثر پرداخت‌شده در معامله اخیر همین حساب و بازار؛ فقط برآورد، نه نرخ فعلی."
+            if quote.source == HISTORY_SOURCE
             else "نرخ کارمزد کاتالوگ بازار."
         ),
     }
@@ -317,6 +332,16 @@ def refresh_provider_fee(account, market, *, confirm_v3=False):
                 code="fee_contract_unmatched",
             ) from error
         store_fee(account, market, maker=maker, taker=taker, source="nobitex_api")
+        return
+    if provider == "bitunix":
+        from .account_activity import historical_rates, read_bitunix_activity
+
+        read_bitunix_activity(account, market)
+        if historical_rates(account, market) is None:
+            raise FeeUnavailable(
+                "معامله اخیر با کارمزد Taker قابل محاسبه گزارش نشد؛ نرخ واقعی پنل را ثبت کنید.",
+                code="fee_history_unavailable",
+            )
         return
     if provider != "lbank":
         raise FeeUnavailable(

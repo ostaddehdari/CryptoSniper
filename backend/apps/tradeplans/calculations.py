@@ -119,14 +119,26 @@ def build_preview(data, now=None):
         raise ValidationError("ارزش سفارش کمتر از Min Notional صرافی است یا این حد نامعلوم است.")
     entry_fee = notional * fee_rate
     exit_fee = notional * fee_rate  # indicative: actual exit price/fee will differ
-    required_cash = (notional / leverage + entry_fee) * reserve_factor
+    output_fee = (
+        live_market
+        and market.market_type == "spot"
+        and account.exchange.adapter_code == "nobitex"
+    )
+    required_cash = (notional / leverage + (ZERO if output_fee else entry_fee)) * reserve_factor
+    estimated_base_fee = quantity * fee_rate if output_fee else None
+    provider_amount = provider_amount_asset = None
+    if entry_mode == "market" and market.market_type == "spot":
+        if account.exchange.adapter_code == "bitunix":
+            provider_amount, provider_amount_asset = text(notional), market.quote_asset.symbol
+        elif account.exchange.adapter_code == "nobitex":
+            provider_amount, provider_amount_asset = text(quantity), market.base_asset.symbol
     if required_cash > capital:
         raise ValidationError("سرمایه اختصاص‌یافته برای کارمزد و حجم کافی نیست.")
     latest = require_quote_balance(account, market, now)
     if latest.free_balance < required_cash:
         unit = market.quote_asset.symbol
         raise ValidationError(
-            f"موجودی آزاد {unit}: {text(latest.free_balance)}؛ مبلغ لازم با کارمزد: "
+            f"موجودی آزاد {unit}: {text(latest.free_balance)}؛ مبلغ لازم (با حاشیه): "
             f"{text(required_cash)} {unit}. موجودی کافی نیست.",
             code="balance_insufficient",
         )
@@ -174,6 +186,17 @@ def build_preview(data, now=None):
         "notional": text(notional),
         "leverage": text(leverage),
         "estimated_entry_fee": text(entry_fee),
+        "estimated_entry_fee_asset": (
+            market.base_asset.symbol if output_fee else market.quote_asset.symbol
+        ),
+        "estimated_entry_fee_amount": text(estimated_base_fee if output_fee else entry_fee),
+        "estimated_received_base": text(quantity - estimated_base_fee) if output_fee else None,
+        "provider_market_amount": provider_amount,
+        "provider_market_amount_asset": provider_amount_asset,
+        "quote_reserve_factor": text(reserve_factor),
+        "conservative_execution_reserve": text((notional / leverage + entry_fee) * reserve_factor),
+        "quote_locked_balance": text(latest.locked_balance),
+        "quote_total_balance": text(latest.total_balance),
         "indicative_exit_fee_at_entry": text(exit_fee),
         "estimated_collateral_and_entry_fee": text(required_cash),
         "quote_free_balance": text(latest.free_balance),

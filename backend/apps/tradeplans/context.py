@@ -100,6 +100,8 @@ def manual_context(request):
             "balance": (
                 {
                     "free": str(balance.free_balance),
+                    "locked": str(balance.locked_balance),
+                    "total": str(balance.total_balance),
                     "asset": market.quote_asset.symbol,
                     "captured_at": balance.captured_at.isoformat(),
                     "stale": not (
@@ -158,6 +160,8 @@ def manual_balance(request):
         {
             "balance": {
                 "free": str(balance.free_balance),
+                "locked": str(balance.locked_balance),
+                "total": str(balance.total_balance),
                 "asset": market.quote_asset.symbol,
                 "captured_at": balance.captured_at.isoformat(),
                 "stale": False,

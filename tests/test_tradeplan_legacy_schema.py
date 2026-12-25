@@ -48,6 +48,8 @@ def test_market_draft_on_legacy_percentage_trigger(client, django_user_model, mo
     assert previous.status_code == 201, previous.content
     previous_id = previous.json()["plan"]["id"]
     with connection.cursor() as cursor:
+        # Flush deferred foreign-key trigger events before the fixture DDL.
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
         cursor.execute(
             "ALTER TABLE tradeplans_tradeplan ADD COLUMN "
             "percentage_trigger varchar(3) NOT NULL DEFAULT 'tp3'"

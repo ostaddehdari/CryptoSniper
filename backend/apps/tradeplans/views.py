@@ -28,7 +28,6 @@ from .models import ScheduledSpotAction, TradePlan
 from .scheduling import cancel_schedule, parse_owner_time, schedule_open
 from .service import approve_plan, create_draft, update_draft
 
-
 logger = logging.getLogger(__name__)
 DRAFT_STORAGE_ERROR = "ثبت طرح معامله در پایگاه داده ممکن نشد؛ دوباره تلاش کنید."
 

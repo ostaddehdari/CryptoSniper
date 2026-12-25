@@ -180,7 +180,11 @@ def require_fee(account, market, *, for_execution=False, now=None):
             history = historical_rates(account, market, now)
             if history:
                 return FeeQuote(
-                    history["maker"], history["taker"], HISTORY_SOURCE, history["observed_at"], False
+                    history["maker"],
+                    history["taker"],
+                    HISTORY_SOURCE,
+                    history["observed_at"],
+                    False,
                 )
         raise FeeUnavailable(
             "نرخ فعلی Spot بیت‌یونیکس از API تأیید نشده است؛ "

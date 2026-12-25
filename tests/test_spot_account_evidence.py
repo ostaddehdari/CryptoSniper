@@ -49,9 +49,16 @@ def test_reported_zero_replaces_previous_positive(django_user_model, monkeypatch
     monkeypatch.setattr(
         NobitexAdapter,
         "_request",
-        lambda *a, **k: {"wallets": [{
-            "currency": "usdt", "balance": "0", "activeBalance": "0", "blockedBalance": "0",
-        }]},
+        lambda *a, **k: {
+            "wallets": [
+                {
+                    "currency": "usdt",
+                    "balance": "0",
+                    "activeBalance": "0",
+                    "blockedBalance": "0",
+                }
+            ]
+        },
     )
     assert refresh_account_quote_balances(account.pk) == "refreshed"
     last = BalanceSnapshot.objects.filter(
@@ -68,20 +75,46 @@ def _bitunix_account(owner):
     account.label = "bitunix-fixture"
     set_account_credentials(account, {"api_key": "fixture-key", "api_secret": "fixture-secret"})
     account.save()
-    _persist_markets(account.exchange, [
-        Market("BTC/USDT", "BTC", "USDT", "spot", amount_step=D("0.0001"),
-               price_step=D("0.01"), min_notional=D("1")),
-    ], timezone.now())
+    _persist_markets(
+        account.exchange,
+        [
+            Market(
+                "BTC/USDT",
+                "BTC",
+                "USDT",
+                "spot",
+                amount_step=D("0.0001"),
+                price_step=D("0.01"),
+                min_notional=D("1"),
+            ),
+        ],
+        timezone.now(),
+    )
     return account, account.exchange.markets.get(symbol="BTC/USDT", market_type="spot")
 
 
 def _history_fixture(monkeypatch):
     stamp = (timezone.now() - timedelta(minutes=1)).isoformat()
     calls = []
-    deal = {"id": "fill1", "volume": "0.1", "price": "100", "fee": "0.0001",
-            "feeCoin": "BTC", "role": "2", "ctime": stamp}
-    row = {"orderId": "o1", "symbol": "BTCUSDT", "type": "2", "side": "2",
-           "dealVolume": "0.1", "fee": "0.0001", "feeCoin": "BTC", "ctime": stamp}
+    deal = {
+        "id": "fill1",
+        "volume": "0.1",
+        "price": "100",
+        "fee": "0.0001",
+        "feeCoin": "BTC",
+        "role": "2",
+        "ctime": stamp,
+    }
+    row = {
+        "orderId": "o1",
+        "symbol": "BTCUSDT",
+        "type": "2",
+        "side": "2",
+        "dealVolume": "0.1",
+        "fee": "0.0001",
+        "feeCoin": "BTC",
+        "ctime": stamp,
+    }
 
     def request(self, method, path, params=None, signed=False):
         assert method == "POST" and signed
@@ -129,9 +162,13 @@ def test_bitunix_historical_taker_preview_never_execution(client, django_user_mo
 def test_owner_profile_summary_excludes_private_fields(client, django_user_model, monkeypatch):
     account, _ = _live_account(django_user_model.objects.create_user(username="profile-owner"))
     monkeypatch.setattr(
-        NobitexAdapter, "_request",
-        lambda *a, **k: {"status": "ok", "profile": {"email": "private@example.invalid"},
-                         "tradeStats": {"monthTradesCount": 7, "monthTradesTotal": "1000"}},
+        NobitexAdapter,
+        "_request",
+        lambda *a, **k: {
+            "status": "ok",
+            "profile": {"email": "private@example.invalid"},
+            "tradeStats": {"monthTradesCount": 7, "monthTradesTotal": "1000"},
+        },
     )
     client.force_login(account.owner)
     response = client.post(reverse("exchange-account-activity", args=[account.pk]))
@@ -153,4 +190,6 @@ def test_nobitex_market_preview_marks_output_fee(django_user_model, monkeypatch)
     assert snapshot["estimated_entry_fee_asset"] == "BTC"
     assert D(snapshot["estimated_received_base"]) < D(snapshot["quantity"])
     assert D(snapshot["estimated_collateral_and_entry_fee"]) == D(snapshot["notional"]) * D("1.01")
-    assert D(snapshot["conservative_execution_reserve"]) > D(snapshot["estimated_collateral_and_entry_fee"])
+    assert D(snapshot["conservative_execution_reserve"]) > D(
+        snapshot["estimated_collateral_and_entry_fee"]
+    )

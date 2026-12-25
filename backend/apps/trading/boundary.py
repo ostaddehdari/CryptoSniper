@@ -40,3 +40,11 @@ def require_approved_live_spot_provider(account):
     if AccountControl.objects.filter(account=account, paused=True).exists():
         raise ValidationError("ورود سفارش جدید این حساب متوقف شده است.")
     return contract
+
+
+def require_approved_live_market_provider(account):
+    from apps.operations.acceptance import market_provider_acceptance
+
+    require_approved_live_spot_provider(account)
+    if not market_provider_acceptance(account.exchange.adapter_code)["accepted"]:
+        raise ValidationError("پذیرش مستقل خرید و فروش واقعی Market این صرافی تکمیل نشده است.")

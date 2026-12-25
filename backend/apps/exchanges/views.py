@@ -2,7 +2,9 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import IntegrityError, transaction
 from django.http import JsonResponse
@@ -17,11 +19,12 @@ from apps.accounts.security import session_api_required, step_up_required
 from apps.tradeplans.models import ScheduledSpotAction
 from apps.tradeplans.scheduling import parse_owner_time, schedule_close
 
+from .account_activity import read_bitunix_activity, read_profile_summary
 from .adapters import AdapterError
 from .forms import ExchangeConnectionForm, LiveSpotOrderForm, NobitexCredentialReplacementForm
 from .live_orders import queue_live_spot_order
 from .manual_close import close_intent, signed_close, verify_close
-from .models import Exchange, LiveSpotOrder, UserExchangeAccount
+from .models import Exchange, ExchangeMarket, LiveSpotOrder, UserExchangeAccount
 from .security import revoke_account_credentials, rotate_account_credentials
 from .services import latest_balances
 from .tasks import live_spot_order, sync_exchange_account
@@ -42,11 +45,10 @@ def exchange_center(request):
         .exclude(credentials_encrypted="")
         .select_related("exchange")
     )
-    catalog = Exchange.objects.filter(enabled=True)
     return render(
         request,
         "exchanges/center.html",
-        {"accounts": accounts, "catalog": catalog, "nav": "exchanges"},
+        {"accounts": accounts, "nav": "exchanges"},
     )
 
 
@@ -76,8 +78,8 @@ def add_exchange_account(request):
                 None,
                 "اتصال ذخیره نشد؛ ساختار پایگاه داده یا نام تکراری را بررسی کنید.",
             )
-        except (ValidationError, ImproperlyConfigured, ValueError) as error:
-            form.add_error(None, "; ".join(getattr(error, "messages", [str(error)])))
+        except (ValidationError, ImproperlyConfigured, ValueError):
+            form.add_error(None, "اتصال ذخیره نشد؛ مجوزها و اتصال فعال موجود را بررسی کنید.")
         else:
             try:
                 sync_exchange_account.apply_async(args=[account.pk], queue="maintenance")
@@ -112,6 +114,10 @@ def exchange_account_detail(request, pk):
         "nobitex_key_pair_invalid": (
             "فرمت یا جفت کلید عمومی و خصوصی نوبیتکس معتبر نیست؛ اطلاعات را دوباره وارد کنید."
         ),
+        "nobitex_permission_denied": (
+            "نوبیتکس مجوز این درخواست را رد کرد؛ READ و TRADE را در پنل کلید بررسی کنید."
+        ),
+        "nobitex_user_inactive": "نوبیتکس حساب را غیرفعال یا حذف‌شده گزارش کرد.",
         "adapter_error": "ارتباط با صرافی کامل نشد؛ بعداً دوباره همگام‌سازی کنید.",
     }
     return render(
@@ -128,6 +134,7 @@ def exchange_account_detail(request, pk):
             "balances": latest_balances(account),
             "markets": markets,
             "live_enabled": settings.LIVE_TRADING_ENABLED,
+            "live_readiness": _live_readiness(account),
             "live_order_form": LiveSpotOrderForm(request.user, account),
             "live_orders": LiveSpotOrder.objects.filter(owner=request.user, account=account)[:20],
             "replacement_form": NobitexCredentialReplacementForm()
@@ -135,6 +142,44 @@ def exchange_account_detail(request, pk):
             else None,
             "nav": "exchanges",
         },
+    )
+
+
+@login_required
+@never_cache
+@require_POST
+def exchange_account_activity(request, pk):
+    """Bounded, authenticated owner-only account statistics and paid fee history."""
+    account = _owned_account(request.user, pk)
+    provider = account.exchange.adapter_code
+    market = None
+    if provider == "bitunix":
+        symbol = request.POST.get("market_symbol", "").strip().upper()
+        market = get_object_or_404(
+            ExchangeMarket,
+            exchange=account.exchange,
+            symbol=symbol,
+            market_type="spot",
+            active=True,
+        )
+    elif provider != "nobitex":
+        return redirect("exchange-account-detail", pk=pk)
+    if not cache.add(f"exchange-account-activity:{account.pk}", 1, timeout=30):
+        messages.warning(request, "درخواست دیگری در جریان است؛ کمی صبر کنید.")
+        return redirect("exchange-account-detail", pk=pk)
+    try:
+        activity = (
+            read_bitunix_activity(account, market)
+            if market is not None
+            else read_profile_summary(account)
+        )
+    except (AdapterError, ValidationError, ImproperlyConfigured, ArithmeticError):
+        messages.error(request, "اطلاعات تکمیلی از API حساب دریافت نشد؛ مجوز خواندن را بررسی کنید.")
+        return redirect("exchange-account-detail", pk=pk)
+    return render(
+        request,
+        "exchanges/activity.html",
+        {"account": account, "market": market, "activity": activity, "nav": "exchanges"},
     )
 
 
@@ -324,20 +369,34 @@ def request_account_sync(request, pk):
 @login_required
 @require_POST
 def enable_exchange_account(request, pk):
-    account = _owned_account(request.user, pk)
-    if account.status != UserExchangeAccount.Status.DISABLED or not account.credentials_encrypted:
-        messages.error(request, "این اتصال برای فعال‌سازی دوباره در دسترس نیست.")
-        return redirect("exchange-account-detail", pk=account.pk)
-    account.status = UserExchangeAccount.Status.PENDING
-    account.trading_enabled = False
-    account.permissions = {}
-    account.save(update_fields=("status", "trading_enabled", "permissions", "updated_at"))
-    record_audit(
-        "exchange_account.reenabled",
-        request=request,
-        user=request.user,
-        metadata={"exchange": account.exchange.code, "account_id": account.pk},
-    )
+    with transaction.atomic():
+        get_user_model().objects.select_for_update().get(pk=request.user.pk)
+        account = get_object_or_404(
+            UserExchangeAccount.objects.for_user(request.user).select_for_update(), pk=pk
+        )
+        if (
+            account.status != UserExchangeAccount.Status.DISABLED
+            or not account.credentials_encrypted
+        ):
+            messages.error(request, "این اتصال برای فعال‌سازی دوباره در دسترس نیست.")
+            return redirect("exchange-account-detail", pk=account.pk)
+        if account.environment == UserExchangeAccount.Environment.LIVE and (
+            UserExchangeAccount.has_active_live_connection(
+                request.user, account.exchange, exclude_pk=account.pk
+            )
+        ):
+            messages.error(request, "برای این صرافی یک اتصال فعال وجود دارد.")
+            return redirect("exchange-account-detail", pk=account.pk)
+        account.status = UserExchangeAccount.Status.PENDING
+        account.trading_enabled = False
+        account.permissions = {}
+        account.save(update_fields=("status", "trading_enabled", "permissions", "updated_at"))
+        record_audit(
+            "exchange_account.reenabled",
+            request=request,
+            user=request.user,
+            metadata={"exchange": account.exchange.code, "account_id": account.pk},
+        )
     try:
         sync_exchange_account.apply_async(args=[account.pk], queue="maintenance")
         messages.success(request, "اتصال برای بررسی دوباره در صف قرار گرفت.")
@@ -403,6 +462,92 @@ def revoke_exchange_account(request, pk):
     return redirect("exchange-center")
 
 
+def _live_readiness(account):
+    """Report observed scope separately from the account and provider execution gates."""
+    from apps.exchanges.adapters import SPOT_PROVIDER_CONTRACTS
+    from apps.exchanges.market_wire import MARKET_TEST_MODES
+    from apps.operations.acceptance import market_provider_acceptance, spot_provider_acceptance
+    from apps.operations.models import AccountControl
+
+    provider = account.exchange.adapter_code
+    acceptance = spot_provider_acceptance(provider) if provider in SPOT_PROVIDER_CONTRACTS else None
+    market = market_provider_acceptance(provider)
+    live_account = account.environment == UserExchangeAccount.Environment.LIVE
+    read_authenticated = bool(
+        account.status == UserExchangeAccount.Status.CONNECTED
+        and account.credentials_encrypted
+        and account.permissions.get("can_read") is True
+    )
+    spot_scope_verified = bool(
+        read_authenticated
+        and account.permissions.get("can_trade_spot") is True
+        and account.permissions.get("can_withdraw") is False
+    )
+    paused = live_account and AccountControl.objects.filter(account=account, paused=True).exists()
+    provider_accepted = bool(acceptance and acceptance["status"] == "accepted")
+    blockers = []
+
+    def block(code, label):
+        blockers.append({"code": code, "label": label})
+
+    if not live_account:
+        block("not_live_account", "حساب اصلی Live انتخاب نشده است.")
+    if not read_authenticated:
+        block("read_unverified", "اتصال و مجوز خواندن تأیید نشده است.")
+    if not spot_scope_verified:
+        block("spot_scope_unverified", "مجوز Spot و خاموش بودن برداشت تأیید نشده است.")
+        if provider == "nobitex":
+            block(
+                "nobitex_key_management_token_only",
+                "نوبیتکس: READ و TRADE و نبود WITHDRAW را در پنل کلید بررسی کنید؛ "
+                "API فهرست کلیدها با امضای API Key در دسترس نیست.",
+            )
+        if account.permissions.get("can_trade_spot") is not True:
+            block("spot_permission_missing", "مجوز معامله Spot از پاسخ صرافی تأیید نشده است.")
+        if account.permissions.get("can_withdraw") is True:
+            block("withdraw_enabled", "مجوز برداشت فعال است؛ کلید محدود بدون برداشت لازم است.")
+        elif account.permissions.get("can_withdraw") is not False:
+            block("withdraw_unknown", "خاموش بودن برداشت از پاسخ صرافی تأیید نشده است.")
+    if not settings.LIVE_TRADING_ENABLED:
+        block("server_disabled", "اجرای Live روی سرور خاموش است.")
+    if not account.trading_enabled:
+        block("account_disabled", "دروازه اجرای معامله برای این حساب فعال نیست.")
+    if paused:
+        block("account_paused", "ورود سفارش جدید برای این حساب متوقف شده است.")
+    if not provider_accepted:
+        block("provider_unaccepted", "پذیرش مستقل موتور Live این صرافی کامل نیست.")
+
+    market_blockers = list(blockers)
+    if not market["accepted"]:
+        market_blockers.append(
+            {
+                "code": "market_unaccepted",
+                "label": "پذیرش مستقل اجرای Market این صرافی کامل نیست.",
+            }
+        )
+    return {
+        "global_enabled": settings.LIVE_TRADING_ENABLED,
+        "provider_accepted": provider_accepted,
+        "read_authenticated": read_authenticated,
+        "spot_scope_verified": spot_scope_verified,
+        "account_trading_enabled": account.trading_enabled,
+        "account_paused": paused,
+        "permissions_verified": bool(
+            spot_scope_verified and account.trading_enabled and not paused
+        ),
+        "limit_ready": not blockers,
+        "market_ready": not market_blockers,
+        "blockers": blockers,
+        "market_blockers": market_blockers,
+        "market_supported": not market_blockers,
+        "market_implementation": market,
+        "market_test_mode": MARKET_TEST_MODES.get(provider, "simulator"),
+        "sandbox_account": account.environment == "sandbox",
+        "missing_evidence": acceptance["missing_evidence"] if acceptance else [],
+        "mainnet_missing_evidence": acceptance["mainnet_missing_evidence"] if acceptance else [],
+    }
+
+
 def _account_payload(account):
     return {
         "id": account.pk,
@@ -464,23 +609,7 @@ def api_exchange_account(request, pk):
             "captured_at": snapshot.captured_at.isoformat(),
             "stale": snapshot.captured_at < timezone.now() - timedelta(minutes=15),
         }
-    from apps.exchanges.adapters import SPOT_PROVIDER_CONTRACTS
-    from apps.operations.acceptance import spot_provider_acceptance
-
-    provider = account.exchange.adapter_code
-    acceptance = spot_provider_acceptance(provider) if provider in SPOT_PROVIDER_CONTRACTS else None
-    live = {
-        "global_enabled": settings.LIVE_TRADING_ENABLED,
-        "provider_accepted": bool(acceptance and acceptance["status"] == "accepted"),
-        "permissions_verified": bool(
-            account.trading_enabled
-            and account.permissions.get("can_read") is True
-            and account.permissions.get("can_trade_spot") is True
-            and account.permissions.get("can_withdraw") is False
-        ),
-        "market_supported": False,  # current live adapter/outbox contract is Limit-only
-        "missing_evidence": acceptance["missing_evidence"] if acceptance else [],
-    }
+    live = _live_readiness(account)
     response = JsonResponse(
         {"account": _account_payload(account), "spot_usdt": balance, "live": live}
     )

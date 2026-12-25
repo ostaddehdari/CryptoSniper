@@ -53,6 +53,10 @@
     return new Intl.NumberFormat("en-US", { maximumFractionDigits: 8 }).format(num);
   }
 
+  function money(value, unit) {
+    return unit === "USDT" ? window.CryptoSniperMoney.usdt(value) : n(value);
+  }
+
   function faDate(value) {
     if (!value) return "—";
     try {
@@ -108,12 +112,151 @@
     }
   }
 
+
+  let openCardsRequest = null;
+  let lastOpenCards = 0;
+  let selectedOverviewAccount = "";
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  function sparkline(history) {
+    const points = (history?.points || []).map(p => ({time:Date.parse(p.time),price:Number(p.price)}));
+    if (points.length < 2 || points.some(p => !Number.isFinite(p.time) || !Number.isFinite(p.price) || p.price <= 0))
+      return '<small class="s24-muted">تاریخچه معتبر از ورود موجود نیست</small>';
+    const first = points[0], last = points.at(-1), spanTime=last.time-first.time;
+    if (spanTime <= 0) return '<small class="s24-muted">تاریخچه معتبر از ورود موجود نیست</small>';
+    const markers=(history.markers||[]).map(m=>({time:Date.parse(m.time),price:Number(m.price),slot:m.slot}))
+      .filter(m=>m.time>=first.time&&m.time<=last.time&&Number.isFinite(m.price)&&m.price>0);
+    const values=points.concat(markers).map(p=>p.price);
+    const low=Math.min(...values), high=Math.max(...values), span=high-low;
+    const pos=p=>[2+156*(p.time-first.time)/spanTime,span?42-38*(p.price-low)/span:23];
+    const line=points.map(p=>pos(p).map(x=>x.toFixed(2)).join(",")).join(" ");
+    const dot=p=>pos(p).map(x=>x.toFixed(2));
+    const [x,y]=dot(last);
+    const color=last.price>=first.price?"s32-up":"s32-down";
+    const targetDots=markers.map(m=>{const [cx,cy]=dot(m);return '<circle cx="'+cx+'" cy="'+cy+'" r="3" fill="currentColor"><title>Paper TP'+esc(m.slot)+' · اجرای ثبت‌شده</title></circle>';}).join("");
+    return '<svg viewBox="0 0 160 46" role="img" aria-label="تاریخچه واقعی '+esc(history.interval)+' از ورود" class="s32-sparkline '+color+'"><polyline points="'+line+'" fill="none" stroke="currentColor" stroke-width="1.8"/>'+targetDots+
+      (history.fresh_last?'<circle cx="'+x+'" cy="'+y+'" r="2.8" fill="currentColor"><title>آخرین قیمت تازه</title></circle>':'')+'</svg><small class="s24-muted">'+(history.truncated?"بخش آغازین تاریخچه؛ محدود به ۳۰۰ کندل":history.fresh_last?"قیمت تازه · داده بازار":"تاریخچه بازار؛ قیمت تازه موجود نیست")+'</small>';
+  }
+  function renderOpenCard(card) {
+    const quote = card.quote, unit = esc(card.unit || ""), pnl = card.gross_pnl;
+    const label = card.kind === "paper" ? "Paper · داخل سایت" : card.origin_label;
+    const category=({paper_position:"موقعیت شبیه‌سازی‌شده",paper_order:"سفارش Paper",live_order:"سفارش واقعی؛ نه موجودی",managed_position:"موقعیت مدیریت‌شده",open_order:"سفارش صرافی"})[card.category]||"وضعیت نامشخص";
+    const tp = (card.targets || []).map(t => '<span class="s32-target">TP'+esc(t.slot)+(t.slot===4?' (قدیمی)':'')+' · '+n(t.price)+' · '+esc(({waiting:"منتظر",partial:"بخشی اجرا شد",filled:"تکمیل",cancelled:"لغو",unverified:"تأیید نشده"})[t.state] || t.state)+'</span>').join("");
+    const pct=card.gross_pnl_percent;
+    return '<header><strong dir="ltr">'+esc(card.symbol)+'</strong><small>'+esc(card.account_label)+' · '+esc(card.exchange)+'</small></header><small>'+esc(label)+' · '+esc(card.state_label || card.state)+'</small><small>'+esc(category)+(card.execution_amount!=null?' · مقدار اجرای ثبت‌شده: '+n(card.execution_amount):'')+'</small>'+
+      sparkline(card.sparkline)+'<dl><div><dt>ورود / قیمت سفارش</dt><dd>'+n(card.position_entry || card.entry)+' '+unit+'</dd></div><div><dt>قیمت '+(quote?.stale?"قدیمی":quote?.price==null?"ناموجود":"فعلی")+'</dt><dd>'+n(quote?.price)+' '+unit+'</dd></div><div><dt>برآورد سود و زیان ناخالص</dt><dd class="'+(pnl!=null?(Number(pnl)>=0?"s32-up":"s32-down"):"")+'">'+(pnl==null?"—":money(pnl, card.unit)+" "+unit)+(pct!=null?" · "+Number(pct).toFixed(2)+"%":"")+'</dd></div><div><dt>برآورد کارمزد خروج</dt><dd>'+(card.estimated_exit_fee==null?"نامعلوم":money(card.estimated_exit_fee, card.unit)+" "+unit)+'</dd></div><div><dt>SL</dt><dd>'+n(card.stop_loss)+' '+unit+'</dd></div><div><dt>فاصله SL</dt><dd>'+ (card.stop_distance_percent==null?"—":n(card.stop_distance_percent)+"%")+'</dd></div></dl>'+
+      '<div class="s32-targets">'+(tp || '<small>اهداف ثبت‌شده ندارد</small>')+'</div><small>'+esc(card.protection || "حفاظت تأیید نشده")+' · Trailing: '+esc(({active:"فعال در موتور",configured:"تنظیم‌شده",off:"خاموش"})[card.trailing] || "نامعلوم")+'</small><small>'+esc(quote?.observed_at ? faDate(quote.observed_at) : "بدون قیمت")+'</small>';
+  }
+  function clearCards(node, message) {
+    for(const card of qsa("[data-card-key]",node)) window.gsap?.killTweensOf(card);
+    node.textContent=message;
+  }
+  function reconcileCards(node,cards) {
+    if(!cards.length){clearCards(node,"معامله باز ثبت نشده است.");return;}
+    const old=new Map(qsa("[data-card-key]",node).map(el=>[el.dataset.cardKey,el]));
+    if(!old.size)node.replaceChildren();
+    cards.forEach((card,index)=>{
+      const key=String(card.key);
+      let el=old.get(key);
+      const html=renderOpenCard(card);
+      if(!el){
+        el=document.createElement("article");
+        el.className="s32-trade-card";
+        el.dataset.cardKey=key;
+        el.innerHTML=html;el._html=html;
+        node.insertBefore(el,node.children[index]||null);
+        if(!document.hidden&&!reducedMotion.matches)window.gsap?.from(el,{opacity:0,y:6,duration:.22,clearProps:"opacity,transform",overwrite:true});
+      }else{
+        if(el._html!==html){
+          el.innerHTML=html;el._html=html;
+          const price=card.quote?.stale?null:card.quote?.price;
+          if(price!=null&&el._price!=null&&price!==el._price&&!document.hidden&&!reducedMotion.matches)
+            window.gsap?.fromTo(el,{opacity:.78},{opacity:1,duration:.18,clearProps:"opacity",overwrite:true});
+        }
+        if(node.children[index]!==el)node.insertBefore(el,node.children[index]||null);
+        old.delete(key);
+      }
+      el._price=card.quote?.stale?null:card.quote?.price;
+    });
+    for(const el of old.values()){window.gsap?.killTweensOf(el);el.remove();}
+  }
+  async function loadOpenCards(force=false) {
+    if (!force && (document.hidden || openCardsRequest || Date.now() - lastOpenCards < 2000)) return;
+    const node = qs("[data-overview-trade-cards]");
+    if (!node) return;
+    openCardsRequest?.abort();
+    const controller=new AbortController();openCardsRequest=controller;
+    const account=selectedOverviewAccount;
+    lastOpenCards=Date.now();
+    try {
+      const query=account?"?"+new URLSearchParams({account}):"";
+      const payload = await api(appPath("/api/v1/dashboard/open-cards/")+query,{signal:controller.signal});
+      if(openCardsRequest!==controller||account!==selectedOverviewAccount)return;
+      reconcileCards(node,payload.cards||[]);
+    } catch (error) {
+      if(openCardsRequest===controller && error.name!=="AbortError")clearCards(node,"اطلاعات معاملات باز در دسترس نیست.");
+    } finally { if(openCardsRequest===controller)openCardsRequest=null; }
+  }
+  function selectOverviewAccount(account) {
+    if(account===selectedOverviewAccount)return;
+    selectedOverviewAccount=account;
+    const select=qs("[data-overview-account-filter]");if(select)select.value=account;
+    for(const row of qsa("[data-overview-account]"))row.setAttribute("aria-pressed",String(row.dataset.overviewAccount===account));
+    const node=qs("[data-overview-trade-cards]");
+    if(node)clearCards(node,"در حال دریافت معاملات حساب…");
+    loadOpenCards(true);
+  }
+  qs("[data-overview-account-filter]")?.addEventListener("change",e=>selectOverviewAccount(e.target.value));
+  qs("[data-overview-compact-accounts]")?.addEventListener("click",e=>{
+    const row=e.target.closest("[data-overview-account]");if(row)selectOverviewAccount(row.dataset.overviewAccount);
+  });
+  document.addEventListener("visibilitychange",()=>{
+    if(document.hidden){openCardsRequest?.abort();for(const el of qsa("[data-card-key]")){window.gsap?.killTweensOf(el);el.style.removeProperty("opacity");el.style.removeProperty("transform");}}
+  });
+  function renderCapital(capital, failed = false) {
+    const node = qs("[data-overview-capital]");
+    if (!node) return;
+    const live = capital?.live;
+    const known = !failed && !!live?.known_rows;
+    const amount = key => known ? money(live[key], "USDT") + " USDT" : "—";
+    node.textContent = amount("known_total");
+    qs("[data-overview-capital-free]").textContent = amount("known_free");
+    qs("[data-overview-capital-locked]").textContent = amount("known_locked");
+    const status = qs("[data-overview-capital-status]");
+    status.dataset.status = failed ? "error" : !live || !live.complete ? "partial" : "complete";
+    status.textContent = failed ? "خواندن دارایی ناموفق بود" : !live ? "حساب واقعی ثبت نشده" :
+      live.complete ? "پوشش کامل دارایی Spot" : `پوشش ناقص؛ ${live.unknown_accounts} حساب با دارایی نامعلوم یا قدیمی`;
+    qs("[data-overview-capital-time]").textContent = known && live.as_of ?
+      "قدیمی‌ترین زمان داده معتبر: " + faDate(live.as_of) : "زمان داده معتبر: —";
+    const paper = qs("[data-overview-paper-capital]");
+    paper.hidden = failed || !capital?.paper;
+    paper.textContent = paper.hidden ? "" : "دارایی Paper (جدا از واقعی): " +
+      (capital.paper.known_rows ? money(capital.paper.known_total,"USDT") + " USDT" : "—") +
+      (capital.paper.complete ? "" : " · پوشش ناقص");
+  }
+  function renderCompactAccounts(accounts) {
+    const node = qs("[data-overview-compact-accounts]"), select=qs("[data-overview-account-filter]");
+    if (!node || !select) return;
+    const list=accounts||[];
+    const options='<option value="">همه حساب‌ها</option>'+list.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.label||a.id)+'</option>').join("");
+    if(select._options!==options){select.innerHTML=options;select._options=options;}
+    if(selectedOverviewAccount&&!list.some(a=>String(a.id)===selectedOverviewAccount))selectOverviewAccount("");
+    select.value=selectedOverviewAccount;
+    const html=list.map(account => {
+      const valuation = account.spot_usdt_valuation;
+      const status=({connected:"متصل",restricted:"محدود",disconnected:"قطع",error:"خطا",pending:"در انتظار"})[account.connection_status]||account.connection_status||"نامعلوم";
+      return '<button type="button" class="s32-account-row" data-overview-account="'+esc(account.id)+'" aria-pressed="'+(String(account.id)===selectedOverviewAccount)+'"><span><strong>'+esc(account.label || account.id)+'</strong><small>'+esc(account.exchange)+' · '+esc(account.environment)+' · '+esc(status)+'</small><small>'+esc(valuation?.as_of?faDate(valuation.as_of):"زمان معتبر ناموجود")+'</small></span><span><strong dir="ltr">'+(valuation?.known_rows?money(valuation.known_total,"USDT")+" USDT":"—")+'</strong><small>آزاد: '+(account.spot_free_usdt==null?"نامعلوم":money(account.spot_free_usdt,"USDT")+" USDT")+'</small><small>'+(valuation?.complete?"ارزش Spot":"پوشش ناقص یا قدیمی")+'</small></span></button>';
+    }).join("") || '<p class="s24-muted">حسابی موجود نیست.</p>';
+    if(node._html!==html){node.innerHTML=html;node._html=html;}
+  }
   let overviewBusy = false;
   async function loadOverview() {
+    loadOpenCards();
     if (overviewBusy) return;
     overviewBusy = true;
     try {
       const payload = await api(appPath("/api/v1/dashboard/"));
+      renderCapital(payload.capital_usdt);
+      renderCompactAccounts(payload.accounts);
       const openNode = qs("[data-overview-open]");
       const todayNode = qs("[data-overview-today]");
       const signalsNode = qs("[data-overview-signals]");
@@ -122,34 +265,62 @@
       if (todayNode) todayNode.textContent = n(payload.today_trades, "0");
       if (signalsNode) signalsNode.textContent = n(payload.active_signals, "0");
       if (asofNode) asofNode.textContent = "آخرین بروزرسانی: " + faDate(payload.as_of);
-      qs("[data-overview-usdt]").textContent = payload.usdt_unknown && Number(payload.usdt_total_known) === 0
-        ? "—" : n(payload.usdt_total_known) + " USDT";
-      qs("[data-overview-usdt-status]").textContent = payload.usdt_unknown
-        ? `${payload.usdt_unknown} حساب با موجودی نامعلوم یا قدیمی` : "موجودی آزاد Spot";
+      qs("[data-overview-usdt]").textContent = !payload.capital_usdt?.live || (payload.live_usdt_unknown && Number(payload.live_usdt_total_known) === 0)
+        ? "—" : money(payload.live_usdt_total_known, "USDT") + " USDT";
+      qs("[data-overview-usdt-status]").textContent = !payload.capital_usdt?.live ? "حساب واقعی ثبت نشده" : payload.live_usdt_unknown
+        ? `${payload.live_usdt_unknown} حساب با موجودی نامعلوم یا قدیمی` : "موجودی آزاد حساب‌های واقعی Spot";
     } catch (error) {
+      renderCapital(null, true);
+      qs("[data-overview-usdt]").textContent = "—";
       qs("[data-overview-usdt-status]").textContent = error.message;
+      const accounts = qs("[data-overview-compact-accounts]");
+      if (accounts) {accounts.textContent = "موجودی در دسترس نیست.";accounts._html=null;}
     } finally { overviewBusy = false; }
   }
 
   let balanceGeneration = 0;
   let selectedCapabilities=null;
-  async function loadBalance() {
-    const account = qs("[data-account-select]").value;
+  let balanceInFlight=null;
+  let lastBalanceRequest=0;
+  async function loadBalance(polling=false) {
+    const select = qs("[data-account-select]");
+    const account = select?.value;
     const output = qs("[data-spot-usdt]");
+    const meta = qs("[data-spot-usdt-meta]");
+    if (!output || !meta) return;
+    if (polling && (!account || balanceInFlight?.account===account || Date.now()-lastBalanceRequest<10000)) return;
     const generation = ++balanceGeneration;
-    selectedCapabilities=null;
-    output.textContent = account ? "در حال دریافت موجودی Spot…" : "ابتدا حساب را انتخاب کنید.";
-    if (!account) return;
+    if (!polling) {
+      selectedCapabilities=null;
+      output.textContent="—";
+      meta.textContent=account ? "در حال دریافت موجودی Spot…" : "ابتدا حساب را انتخاب کنید.";
+      updateEntryNote();
+    }
+    if (!account) { balanceInFlight=null; return; }
+    balanceInFlight={account,generation};
+    lastBalanceRequest=Date.now();
     try {
       const payload = await api(appPath(`/api/v1/exchange-accounts/${account}/`));
-      if (generation !== balanceGeneration) return;
+      if (generation !== balanceGeneration || select.value !== account) return;
       selectedCapabilities=payload;
       updateEntryNote();
-      const b = payload.spot_usdt;
-      output.textContent = !b ? "موجودی تتر نامعلوم؛ حساب را همگام‌سازی کنید."
-        : `آزاد: ${n(b.free)} USDT · مسدود: ${n(b.locked)} · کل: ${n(b.total)} · ${b.stale ? "قدیمی؛ " : ""}${faDate(b.captured_at)}`;
+      const balance = payload.spot_usdt;
+      if (polling && fixedLossApplied && (balance?.stale || balance?.free !== fixedLossApplied.free_usdt)) {
+        invalidateFixedLoss("موجودی حساب تغییر کرد؛ Fix Loss را دوباره محاسبه کنید.");
+      }
+      output.textContent=balance ? `${money(balance.free, "USDT")} USDT` : "—";
+      meta.textContent=balance
+        ? `مسدود: ${money(balance.locked, "USDT")} · کل: ${money(balance.total, "USDT")} · ${balance.stale ? "موجودی قدیمی؛ " : ""}${faDate(balance.captured_at)}`
+        : "موجودی تتر نامعلوم؛ حساب را همگام‌سازی کنید.";
     } catch (error) {
-      if (generation === balanceGeneration) output.textContent = error.message;
+      if (generation === balanceGeneration && select.value === account) {
+        selectedCapabilities=null;
+        output.textContent="—";
+        meta.textContent="موجودی در دسترس نیست؛ "+error.message;
+        updateEntryNote();
+      }
+    } finally {
+      if(balanceInFlight?.generation===generation) balanceInFlight=null;
     }
   }
 
@@ -228,19 +399,8 @@
     } finally { if(chartInFlight.get(canvas)?.ticket===ticket)chartInFlight.delete(canvas); }
   }
 
-  function miniSignal(item) {
-    const long = item.side !== "short";
-    const path = long ? "M8 82 C35 98 48 20 82 72 S132 96 154 26 S205 16 224 38" : "M8 28 C35 12 48 90 82 38 S132 14 154 84 S205 92 224 62";
-    const tps = (item.targets || []).slice(0, 3);
-    return `<div class="s24-mini">
-      <svg viewBox="0 0 232 108" aria-hidden="true">
-        <path d="${path}" fill="none" stroke="#2f66e8" stroke-width="2"/>
-        <line x1="8" y1="88" x2="224" y2="88" stroke="#ef9aa3" stroke-dasharray="5 4"/>
-        ${tps.map((_, i) => `<line x1="138" y1="${65-i*20}" x2="224" y2="${65-i*20}" stroke="#35bf86" stroke-dasharray="5 4"/>`).join("")}
-        <circle cx="82" cy="72" r="5" fill="#fff" stroke="#1ba971" stroke-width="2"/>
-        <circle cx="176" cy="38" r="5" fill="#fff" stroke="#2f66e8" stroke-width="2"/>
-      </svg>
-    </div>`;
+  function miniSignal() {
+    return '<div class="s24-mini s24-muted">نمودار واقعی در جزئیات سیگنال</div>';
   }
 
   function signalCard(item) {
@@ -420,7 +580,7 @@
         if(!cell)continue;
         cell.textContent=quote?.price ? n(quote.price)+(quote.stale?" (قدیمی)":"") : "—";
         const pnl=row.kind==="paper"&&response.paper_gross_pnl?.[String(row.id)];
-        if(pnl!==undefined&&pnl!==false){const small=document.createElement("small");small.textContent=" · PnL ناخالص تقریبی "+n(pnl);cell.append(small);}
+        if(pnl!==undefined&&pnl!==false){const small=document.createElement("small");small.textContent=" · PnL ناخالص تقریبی "+money(pnl, row.symbol?.split("/")[1]);cell.append(small);}
       }
     }catch(_){/* quote unavailable; no order-state inference */}
     finally{marksBusy=false;}
@@ -489,6 +649,7 @@
     qs("[data-newtrade-form] [name=entry_price]").value="";
     qs("[data-newtrade-empty]").hidden=false;qs("[data-newtrade-empty]").textContent="در حال دریافت نمودار بازار…";
     chartRequests.set(canvas,(chartRequests.get(canvas)||0)+1);chartInFlight.delete(canvas);
+    invalidateFixedLoss("بازار تغییر کرد؛ Fix Loss را دوباره محاسبه کنید.");
     state.market = {
       id: Number(button.dataset.marketId),
       symbol: button.dataset.marketSymbol,
@@ -502,6 +663,7 @@
     if (box) box.hidden = true;
     searchGeneration++; searchBusy=false;
     loadNewTradeChart();
+    loadFeeStatus();
   }
 
   let searchGeneration=0;
@@ -559,6 +721,7 @@
       if (entry && qs('[data-newtrade-form] [name="entry_mode"]')?.value === "market") {
         entry.value = payload.quote?.price && !payload.quote.stale ? payload.quote.price : "";
       } else if (entry && !entry.value && payload.quote?.price && !payload.quote.stale) entry.value = payload.quote.price;
+      syncFixedLoss();
       updateNewTradeDistances();
       drawChart(qs("[data-newtrade-chart]"),payload,qs("[data-newtrade-empty]"));
     } catch (error) {
@@ -588,12 +751,16 @@
     const paper=selectedCapabilities?.account?.environment==="paper" && selectedCapabilities?.account?.exchange==="simulator";
     const live=selectedCapabilities?.live;
     const note=qs("[data-entry-mode-note]");
+    const blockers = (isMarket ? live?.market_blockers : live?.blockers) || [];
+    const reason = blockers.map(item => item.label).join(" ");
     if(isMarket)note.textContent=paper
       ? "Market: اجرای شبیه‌ساز Paper پس از تأیید طرح و کنترل قیمت؛ بدون ارسال سفارش واقعی."
-      : "Market واقعی هنوز برای این صرافی پذیرفته نشده است؛ قیمت فقط برآورد است.";
-    else note.textContent=live?.global_enabled&&live?.provider_accepted&&live?.permissions_verified
+      : live?.market_ready
+        ? "Market: پس از تأیید جداگانه، سفارش واقعی ارسال می‌شود؛ قیمت اجرا تضمین‌شده نیست."
+        : `Market واقعی در دسترس نیست؛ قیمت فقط برآورد است. ${reason}`;
+    else note.textContent=live?.limit_ready
       ? "Limit: بعد از ساخت و تأیید طرح، مسیر بررسی سفارش واقعی در دسترس است."
-      : "Limit: پیش‌نویس بدون سفارش واقعی؛ Live نیازمند پذیرش صرافی و مجوز حساب است.";
+      : `Limit: پیش‌نویس بدون سفارش واقعی. ${reason || "Live نیازمند پذیرش صرافی و مجوز حساب است."}`;
   }
 
   function updateNewTradeMode() {
@@ -603,7 +770,220 @@
     entry.readOnly = isMarket;
     updateEntryNote();
     if (isMarket) { entry.value = ""; loadNewTradeChart(); }
+    syncFixedLoss();
     updateNewTradeDistances();
+  }
+
+  let feeGeneration = 0, feeAdapter = "", feeRefreshAuthorized = false;
+  const feeRequests = new Map();
+  const quoteBalanceRequests = new Map();
+  function selectedFeeContext() {
+    return {account: qs("[data-account-select]")?.value || "", market: String(state.market?.id || "")};
+  }
+  function renderFeeStatus(fee) {
+    const node = qs("[data-account-fee-status]");
+    if (!node) return;
+    const rate = value => value == null ? "—" : n(Number(value) * 100) + "%";
+    feeRefreshAuthorized = Boolean(fee?.refresh_authorized);
+    node.textContent = fee?.taker_fee != null
+      ? "Maker: " + rate(fee.maker_fee) + " · Taker: " + rate(fee.taker_fee) + " · " + fee.message + (fee.fee_observed_at ? " · " + faDate(fee.fee_observed_at) : "")
+      : fee?.message || "نرخ کارمزد حساب دریافت نشده است.";
+  }
+  function resetFeeStatus() {
+    feeGeneration++;
+    feeAdapter = "";
+    feeRefreshAuthorized = false;
+    const button = qs("[data-refresh-fee]");
+    if (button) button.disabled = true;
+    qs("[data-refresh-quote-balance]").disabled = true;
+    qs("[data-quote-balance-status]").textContent = "ابتدا حساب و بازار را انتخاب کنید.";
+    const save = qs("[data-save-owner-fee]");
+    if (save) save.disabled = false;
+    const panel = qs("[data-owner-fee-panel]");
+    if (panel) { panel.hidden = true; panel.open = false; }
+    qs("[data-maker-percent]").value = "";
+    qs("[data-taker-percent]").value = "";
+    qs("[data-confirm-owner-fee]").checked = false;
+    qs("[data-account-fee-status]").textContent = "ابتدا حساب و بازار را انتخاب کنید.";
+  }
+  async function loadFeeStatus() {
+    resetFeeStatus();
+    const selection = selectedFeeContext(), generation = feeGeneration;
+    if (!selection.account || !selection.market) return;
+    qs("[data-account-fee-status]").textContent = "در حال بررسی کارمزد حساب…";
+    try {
+      const query = new URLSearchParams(selection);
+      const result = await api(appPath("/api/v1/manual/context/") + "?" + query);
+      if (generation !== feeGeneration) return;
+      feeAdapter = result.account?.adapter || "";
+      qs("[data-owner-fee-panel]").hidden = !["nobitex", "bitunix", "lbank"].includes(feeAdapter);
+      qs("[data-refresh-fee]").disabled = !["nobitex", "bitunix", "lbank"].includes(feeAdapter);
+      renderFeeStatus(result.fee);
+      renderQuoteBalance(result.balance, result.market?.quote_asset);
+      const canReadQuote = ["nobitex", "bitunix", "lbank"].includes(feeAdapter) &&
+        result.market?.market_type === "spot";
+      qs("[data-refresh-quote-balance]").disabled = !canReadQuote;
+      if (canReadQuote && (!result.balance || result.balance.stale)) await changeQuoteBalance(false);
+      if (generation !== feeGeneration) return;
+      if (feeRefreshAuthorized && !result.fee?.fee_verified) await changeFee("refresh");
+    } catch (error) {
+      if (generation === feeGeneration) qs("[data-account-fee-status]").textContent = error.message;
+    }
+  }
+  function renderQuoteBalance(balance, unit="") {
+    const status = qs("[data-quote-balance-status]");
+    status.textContent = balance
+      ? "آزاد: " + n(balance.free) + " " + balance.asset +
+        (balance.locked != null ? " · قفل: " + n(balance.locked) : "") +
+        (balance.total != null ? " · کل: " + n(balance.total) : "") +
+        (balance.stale ? " · قدیمی" : " · تازه") + " · " + faDate(balance.captured_at)
+      : "موجودی آزاد " + unit + " دریافت نشده است.";
+  }
+
+  async function changeQuoteBalance(force=true) {
+    const selection = selectedFeeContext(), generation = feeGeneration;
+    if (!selection.account || !selection.market) return;
+    if (quoteBalanceRequests.has(generation)) return quoteBalanceRequests.get(generation);
+    const button = qs("[data-refresh-quote-balance]");
+    button.disabled = true;
+    qs("[data-quote-balance-status]").textContent = "در حال دریافت موجودی واقعی…";
+    const pending = (async () => {
+      try {
+        const result = await api(appPath("/api/v1/manual/balance/"), {
+          method: "POST", body: JSON.stringify({...selection, force})
+        });
+        if (generation !== feeGeneration) return;
+        renderQuoteBalance(result.balance);
+        loadBalance();
+      } catch (error) {
+        if (generation === feeGeneration) qs("[data-quote-balance-status]").textContent = error.message;
+      } finally {
+        quoteBalanceRequests.delete(generation);
+        if (generation === feeGeneration) button.disabled = false;
+      }
+    })();
+    quoteBalanceRequests.set(generation, pending);
+    return pending;
+  }
+
+  async function changeFee(action) {
+    const selection = selectedFeeContext(), generation = feeGeneration;
+    if (!selection.account || !selection.market) return;
+    if (feeRequests.has(generation)) return feeRequests.get(generation);
+    const body = {...selection, action};
+    if (action === "owner_observed") {
+      body.maker_percent = qs("[data-maker-percent]").value.trim();
+      body.taker_percent = qs("[data-taker-percent]").value.trim();
+      body.confirmed = qs("[data-confirm-owner-fee]").checked;
+      if (!body.confirmed || !body.maker_percent || !body.taker_percent) {
+        qs("[data-account-fee-status]").textContent = "نرخ‌های واقعی مشاهده‌شده و تأیید را تکمیل کنید.";
+        return;
+      }
+    } else if (feeAdapter === "lbank" && !feeRefreshAuthorized) {
+      body.confirm_v3_read_only = window.confirm("آیا کلید این حساب، کلید LBank V3 است و اجازه دریافت فقط‌خواندنی کارمزد را می‌دهید؟");
+      if (!body.confirm_v3_read_only) return;
+    }
+    const refresh = qs("[data-refresh-fee]"), save = qs("[data-save-owner-fee]");
+    refresh.disabled = save.disabled = true;
+    qs("[data-account-fee-status]").textContent = "در حال ثبت یا دریافت کارمزد…";
+    const pending = (async () => {
+    try {
+      const result = await api(appPath("/api/v1/manual/fee/"), {method:"POST", body:JSON.stringify(body)});
+      if (generation !== feeGeneration) return;
+      invalidateFixedLoss("کارمزد تغییر کرد؛ Fix Loss را دوباره محاسبه کنید.");
+      renderFeeStatus(result.fee);
+    } catch (error) {
+      if (generation === feeGeneration) qs("[data-account-fee-status]").textContent = error.message;
+    } finally {
+      feeRequests.delete(generation);
+      if (generation === feeGeneration) {
+        save.disabled = false;
+        refresh.disabled = false;
+      }
+    }
+    })();
+    feeRequests.set(generation, pending);
+    return pending;
+  }
+
+  let fixedLossGeneration = 0, fixedLossApplied = null, fixedLossSignature = "";
+  function fixedLossInputs() {
+    const form = qs("[data-newtrade-form]");
+    return {
+      account: form.elements.namedItem("account")?.value || "",
+      market: state.market ? String(state.market.id) : "",
+      entry: form.elements.namedItem("entry_price")?.value || "",
+      stop: form.elements.namedItem("stop_loss")?.value || "",
+      side: form.elements.namedItem("side")?.value || "",
+      entry_mode: form.elements.namedItem("entry_mode")?.value || "",
+      risk_mode: qs("[data-fix-loss-mode]")?.value || "usdt",
+      risk_value: qs("[data-fix-loss-value]")?.value.trim() || "",
+      slippage_percent: qs("[data-fix-loss-slippage]")?.value.trim() || "0",
+    };
+  }
+  function invalidateFixedLoss(message) {
+    fixedLossGeneration++;
+    const capital = qs('[data-newtrade-form] [name="capital"]');
+    if (fixedLossApplied && capital.value === fixedLossApplied.capital) capital.value = "";
+    fixedLossApplied = null;
+    qs("[data-fix-loss-results]").hidden = true;
+    qs("[data-fix-loss-status]").textContent = message;
+    qs("[data-fix-loss-apply]").disabled = false;
+  }
+  function syncFixedLoss() {
+    const data = fixedLossInputs(), signature = JSON.stringify(data);
+    if (signature !== fixedLossSignature) {
+      if (fixedLossSignature) invalidateFixedLoss("ورودی تغییر کرد؛ Fix Loss را دوباره محاسبه کنید.");
+      fixedLossSignature = signature;
+    }
+    const capital = qs('[data-newtrade-form] [name="capital"]');
+    if (fixedLossApplied && capital.value !== fixedLossApplied.capital) {
+      fixedLossApplied = null;
+      qs("[data-fix-loss-results]").hidden = true;
+      qs("[data-fix-loss-status]").textContent = "مبلغ ورود به‌صورت دستی تغییر کرد.";
+    }
+  }
+  async function requestFixedLoss(data) {
+    return api(appPath("/api/v1/manual/fix-loss/"), {method: "POST", body: JSON.stringify(data)});
+  }
+  async function applyFixedLoss() {
+    syncFixedLoss();
+    const data = fixedLossInputs(), signature = JSON.stringify(data);
+    if (!data.account || !data.market || !data.entry || !data.stop || !data.risk_value) {
+      qs("[data-fix-loss-status]").textContent = "حساب، بازار، Entry، SL و حد زیان را کامل کنید.";
+      return;
+    }
+    if (data.entry_mode !== "limit" || data.side !== "long" || !state.market?.symbol.endsWith("/USDT")) {
+      qs("[data-fix-loss-status]").textContent = "Fix Loss فعلاً فقط برای Long Spot USDT با ورود Limit است.";
+      return;
+    }
+    const capitalInput = qs('[data-newtrade-form] [name="capital"]'), beforeCapital = capitalInput.value;
+    const generation = ++fixedLossGeneration, button = qs("[data-fix-loss-apply]");
+    button.disabled = true;
+    qs("[data-fix-loss-status]").textContent = "در حال محاسبه با اطلاعات حساب منتخب…";
+    try {
+      const result = await requestFixedLoss(data);
+      if (generation !== fixedLossGeneration || signature !== JSON.stringify(fixedLossInputs())) return;
+      if (capitalInput.value !== beforeCapital) { invalidateFixedLoss("مبلغ ورود در زمان محاسبه تغییر کرد؛ دوباره محاسبه کنید."); return; }
+      capitalInput.value = result.capital;
+      fixedLossApplied = {...result, signature};
+      const amount = value => money(value, "USDT") + " USDT";
+      qs("[data-fix-loss-capital]").textContent = amount(result.capital);
+      qs("[data-fix-loss-estimate]").textContent = amount(result.estimated_loss);
+      qs("[data-fix-loss-available]").textContent = amount(result.available_usdt);
+      qs("[data-fix-loss-reserved]").textContent = amount(result.reserved_usdt);
+      qs("[data-fix-loss-quantity]").textContent = result.quantity;
+      qs("[data-fix-loss-fees]").textContent = money(result.entry_fee, "USDT") + " / " + amount(result.exit_fee);
+      qs("[data-fix-loss-slip]").textContent = amount(result.slippage_cost);
+      qs("[data-fix-loss-distance]").textContent = n(result.stop_distance_percent) + "%";
+      qs("[data-fix-loss-results]").hidden = false;
+      qs("[data-fix-loss-status]").textContent = "مبلغ ورود اعمال شد؛ قبل از ساخت برنامه قابل تغییر است."
+        + (result.capped_by_available ? " محدود به موجودی قابل تخصیص." : "");
+    } catch (error) {
+      if (generation === fixedLossGeneration) invalidateFixedLoss(error.message);
+    } finally {
+      if (generation === fixedLossGeneration) button.disabled = false;
+    }
   }
 
   let submitBusy=false, previousSubmission=null;
@@ -633,6 +1013,26 @@
     const button=form.querySelector('[type="submit"]');button.disabled=true;
     status.textContent = "در حال ساخت برنامه معامله…";
     try {
+      const selectedGeneration = feeGeneration;
+      if (feeRequests.has(selectedGeneration)) {
+        status.textContent = "در حال تکمیل همگام‌سازی کارمزد…";
+        await feeRequests.get(selectedGeneration);
+      }
+      if (quoteBalanceRequests.has(selectedGeneration)) {
+        status.textContent = "در حال تکمیل همگام‌سازی موجودی…";
+        await quoteBalanceRequests.get(selectedGeneration);
+      }
+      if (selectedGeneration !== feeGeneration) throw new Error("حساب یا بازار تغییر کرد؛ دوباره ثبت کنید.");
+      if (fixedLossApplied) {
+        const expected = fixedLossApplied;
+        const fresh = await requestFixedLoss(fixedLossInputs());
+        if (expected !== fixedLossApplied || expected.signature !== JSON.stringify(fixedLossInputs()) ||
+            fresh.capital !== expected.capital || fresh.quantity !== expected.quantity ||
+            fresh.estimated_loss !== expected.estimated_loss) {
+          invalidateFixedLoss("شرایط Fix Loss تغییر کرده است؛ دوباره محاسبه کنید.");
+          throw new Error("شرایط Fix Loss تغییر کرده است؛ دوباره محاسبه کنید.");
+        }
+      }
       const payload = await api(appPath("/api/v1/manual/plans/"), {method:"POST", body:JSON.stringify(body)});
       status.innerHTML = `برنامه #${payload.plan.id} ساخته شد. <a href="${appPath(`/manual/${payload.plan.id}/`)}">مشاهده و تأیید</a>`;
       toast("برنامه معامله ساخته شد.");
@@ -652,6 +1052,7 @@
       }
       if (state.route === "trades") {refreshTradeMarks();if(state.selectedTrade?.market_id)selectTrade(state.selectedTrade);}
       if (state.route === "newtrade") {
+        loadBalance(true);
         if(state.market)loadNewTradeChart();
         if(!qs("[data-market-results]").hidden)searchMarkets(searchedTerm,true);
       }
@@ -671,6 +1072,29 @@
   qs("[data-signal-layout]").addEventListener("click", (e) => {
     const button = e.target.closest("[data-layout]"); if (!button) return;
     state.signalLayout = button.dataset.layout; setActive(e.currentTarget, "layout", state.signalLayout); renderSignals();
+  });
+  qs("[data-signal-add-form]")?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      const data = new FormData(form);
+      await api(appPath("/api/v1/inbox/receive/"), {
+        method: "POST", body: JSON.stringify({ method: data.get("method"), text: data.get("text") })
+      });
+      form.reset();
+      form.closest("details").open = false;
+      state.signalView = "active";
+      setActive(qs("[data-signal-view]"), "view", state.signalView);
+      state.selectedSignal = null;
+      await loadSignals();
+      toast("سیگنال ثبت شد.");
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
   });
   qs("[data-signals-reload]").addEventListener("click", loadSignals);
   qs("[data-signals-bulk]").addEventListener("click", async (event) => {
@@ -696,7 +1120,9 @@
     state.interval = button.dataset.interval; setActive(e.currentTarget, "interval", state.interval); loadNewTradeChart();
   });
   qs("[data-account-select]")?.addEventListener("change", () => {
+    invalidateFixedLoss("حساب تغییر کرد؛ Fix Loss را دوباره محاسبه کنید.");
     state.market = null;
+    resetFeeStatus();
     loadBalance();
     updateEntryNote();
     const chart=qs("[data-newtrade-chart]");chartRequests.set(chart,(chartRequests.get(chart)||0)+1);chartInFlight.delete(chart);
@@ -716,17 +1142,23 @@
   });
   qs("[data-newtrade-form]")?.addEventListener("submit", submitTrade);
   qs("[data-newtrade-form]")?.addEventListener("input", () => {
+    syncFixedLoss();
     updateNewTradeDistances();const canvas=qs("[data-newtrade-chart]"),payload=chartPayloads.get(canvas);
     if(payload&&Number(payload.market?.id)===Number(state.market?.id)&&payload.interval===state.interval)
       drawChart(canvas,payload,qs("[data-newtrade-empty]"));
   });
   qs('[data-newtrade-form] [name="entry_mode"]')?.addEventListener("change", updateNewTradeMode);
-  window.addEventListener("hashchange", route);
-  window.addEventListener("resize", () => {
-    if (state.route === "inbox" && state.selectedSignal) selectSignal(state.selectedSignal);
-    if (state.route === "trades" && state.selectedTrade) selectTrade(state.selectedTrade);
-    if (state.route === "newtrade" && state.market) loadNewTradeChart();
+  qs("[data-fix-loss-mode]")?.addEventListener("change", () => {
+    const isPercent = qs("[data-fix-loss-mode]").value === "percent";
+    qs("[data-fix-loss-label]").textContent = isPercent ? "درصد زیان از موجودی قابل تخصیص" : "حد زیان USDT";
+    qs("[data-fix-loss-value]").value = "";
+    syncFixedLoss();
   });
+  qs("[data-fix-loss-apply]")?.addEventListener("click", applyFixedLoss);
+  qs("[data-refresh-quote-balance]")?.addEventListener("click", () => changeQuoteBalance(true));
+  qs("[data-refresh-fee]")?.addEventListener("click", () => changeFee("refresh"));
+  qs("[data-save-owner-fee]")?.addEventListener("click", () => changeFee("owner_observed"));
+  window.addEventListener("hashchange", route);
   document.addEventListener("visibilitychange", restartPolling);
 
   route();

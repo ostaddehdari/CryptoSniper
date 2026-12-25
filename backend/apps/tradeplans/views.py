@@ -1,3 +1,4 @@
+import logging
 import uuid
 
 from django.contrib import messages
@@ -13,8 +14,10 @@ from kombu.exceptions import OperationalError
 from apps.accounts.audit import record_audit
 from apps.accounts.models import TradingPreferences
 from apps.accounts.security import session_api_required, step_up_required
+from apps.exchanges.fees import FeeUnavailable, ensure_preview_fee
 from apps.exchanges.live_orders import queue_live_spot_order
 from apps.exchanges.models import UserExchangeAccount
+from apps.exchanges.preview_balance import BalanceUnavailable, ensure_preview_balance
 from apps.exchanges.tasks import live_spot_order
 from apps.marketdata.search import eligible_markets
 from apps.signals.models import Signal
@@ -24,6 +27,44 @@ from .live_entry import entry_intent, signed_intent, verify_intent
 from .models import ScheduledSpotAction, TradePlan
 from .scheduling import cancel_schedule, parse_owner_time, schedule_open
 from .service import approve_plan, create_draft, update_draft
+
+logger = logging.getLogger(__name__)
+DRAFT_STORAGE_ERROR = "ثبت طرح معامله در پایگاه داده ممکن نشد؛ دوباره تلاش کنید."
+
+
+def _retry_preview(operation, account, market):
+    # Each read is attempted at most once, outside the failed atomic draft write.
+    attempted = set()
+    while True:
+        try:
+            return operation()
+        except (FeeUnavailable, BalanceUnavailable) as error:
+            kind = type(error)
+            if kind in attempted:
+                raise
+            attempted.add(kind)
+            if isinstance(error, FeeUnavailable):
+                ensure_preview_fee(account, market)
+            else:
+                ensure_preview_balance(account, market)
+
+
+def _create_with_fee_refresh(owner, data):
+    return _retry_preview(lambda: create_draft(owner, data), data["account"], data["market"])
+
+
+def _edit_with_fee_refresh(plan, data, revision):
+    return _retry_preview(
+        lambda: update_draft(plan, data, revision), data["account"], data["market"]
+    )
+
+
+def _approve_with_refresh(plan, revision):
+    return _retry_preview(
+        lambda: approve_plan(plan.owner, plan.pk, revision),
+        plan.exchange_account,
+        plan.market,
+    )
 
 
 def owned(user, pk):
@@ -127,10 +168,13 @@ def new_plan(request):
     )
     if request.method == "POST" and form.is_valid():
         try:
-            plan, _ = create_draft(request.user, form.cleaned_data)
+            plan, _ = _create_with_fee_refresh(request.user, form.cleaned_data)
             return redirect("manual-preview", pk=plan.pk)
-        except (ValidationError, IntegrityError) as error:
-            form.add_error(None, str(error))
+        except ValidationError as error:
+            form.add_error(None, "؛ ".join(error.messages))
+        except IntegrityError:
+            logger.warning("tradeplan_draft_storage_error")
+            form.add_error(None, DRAFT_STORAGE_ERROR)
     return render(request, "tradeplans/form.html", _form_context(form, request))
 
 
@@ -168,7 +212,7 @@ def edit_plan(request, pk):
     if request.method == "POST" and form.is_valid():
         try:
             expected = int(request.POST.get("revision", "0"))
-            update_draft(plan, form.cleaned_data, expected)
+            _edit_with_fee_refresh(plan, form.cleaned_data, expected)
             return redirect("manual-preview", pk=pk)
         except (ValidationError, ValueError) as error:
             form.add_error(None, str(error))
@@ -201,7 +245,7 @@ def confirm_plan(request, pk):
     plan = owned(request.user, pk)
     try:
         revision = int(request.POST.get("revision", "0"))
-        approve_plan(request.user, plan.pk, revision)
+        _approve_with_refresh(plan, revision)
         messages.success(request, "برنامه تأیید و Snapshot ثابت ثبت شد؛ هیچ سفارشی ارسال نشد.")
     except (ValueError, ValidationError) as error:
         messages.error(request, str(error))
@@ -245,7 +289,7 @@ def submit_live_entry(request, pk):
             )
             try:
                 live_spot_order.apply_async(args=[order.pk], queue="orders")
-                messages.success(request, "سفارش خرید Limit با شناسهٔ یکتا در صف ثبت شد.")
+                messages.success(request, "سفارش خرید با شناسهٔ یکتا در صف ثبت شد.")
             except OperationalError:
                 messages.warning(
                     request, "سفارش ذخیره شد؛ Dispatcher پس از بازیابی صف آن را می‌فرستد."
@@ -322,13 +366,22 @@ def api_create(request):
         form = ManualTradeForm(request.user, body)
         if not form.is_valid():
             return JsonResponse({"errors": form.errors.get_json_data()}, status=422)
-        plan, created = create_draft(request.user, form.cleaned_data)
+        plan, created = _create_with_fee_refresh(request.user, form.cleaned_data)
         return JsonResponse(
             {"plan": _serialized(plan), "created": created}, status=201 if created else 200
         )
+    except (FeeUnavailable, BalanceUnavailable) as error:
+        return JsonResponse({"error": error.messages[0], "code": error.code}, status=422)
     except ValidationError as e:
-        return JsonResponse({"error": str(e)}, status=422)
-    except (ValueError, IntegrityError) as e:
+        return JsonResponse(
+            {"error": "؛ ".join(e.messages), "code": getattr(e, "code", None)}, status=422
+        )
+    except IntegrityError:
+        logger.warning("tradeplan_draft_storage_error")
+        return JsonResponse(
+            {"error": DRAFT_STORAGE_ERROR, "code": "draft_storage_error"}, status=503
+        )
+    except ValueError as e:
         return JsonResponse({"error": str(e)}, status=400)
 
 
@@ -338,15 +391,21 @@ def api_create(request):
 def api_confirm(request, pk):
     import json
 
-    owned(request.user, pk)
+    plan = owned(request.user, pk)
     try:
         body = (
             json.loads(request.body) if request.content_type == "application/json" else request.POST
         )
         revision = int(body.get("revision", 0))
-        plan = approve_plan(request.user, pk, revision)
+        plan = _approve_with_refresh(plan, revision)
         return JsonResponse({"plan": _serialized(plan)})
-    except (ValueError, ValidationError) as e:
+    except (FeeUnavailable, BalanceUnavailable) as error:
+        return JsonResponse({"error": error.messages[0], "code": error.code}, status=422)
+    except ValidationError as e:
+        return JsonResponse(
+            {"error": "؛ ".join(e.messages), "code": getattr(e, "code", None)}, status=400
+        )
+    except ValueError as e:
         return JsonResponse({"error": str(e)}, status=400)
 
 
@@ -367,9 +426,13 @@ def api_edit(request, pk):
         form = ManualTradeForm(request.user, payload)
         if not form.is_valid():
             return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
-        result = update_draft(plan, form.cleaned_data, revision)
+        result = _edit_with_fee_refresh(plan, form.cleaned_data, revision)
         return JsonResponse({"plan": _serialized(result)})
+    except (FeeUnavailable, BalanceUnavailable) as error:
+        return JsonResponse({"error": error.messages[0], "code": error.code}, status=422)
     except ValidationError as error:
-        return JsonResponse({"error": str(error)}, status=422)
+        return JsonResponse(
+            {"error": "؛ ".join(error.messages), "code": getattr(error, "code", None)}, status=422
+        )
     except ValueError as error:
         return JsonResponse({"error": str(error)}, status=400)

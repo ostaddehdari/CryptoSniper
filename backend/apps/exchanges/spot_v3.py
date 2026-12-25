@@ -10,6 +10,7 @@ from .adapters import (
     PermissionReport,
     Ticker,
     UnsafePermissionError,
+    UnsupportedOperationError,
     register_adapter,
 )
 from .spot_base import SpotAdapterBase, decimal, observed_at, provider_symbol
@@ -85,6 +86,8 @@ class V3SpotMixin:
             raise InvalidProviderResponse("provider_invalid_orderbook") from error
 
     def place_order(self, **intent):
+        if str(intent["order_type"]).lower() != "limit":
+            raise UnsupportedOperationError("v3_market_quote_receipt_unverified")
         body = {
             "symbol": provider_symbol(intent["symbol"]),
             "side": str(intent["side"]).upper(),
@@ -136,6 +139,7 @@ class WeexAdapter(V3SpotMixin, SpotAdapterBase):
         return self._order(payload)
 
     def _request(self, method, path, params=None, signed=False):
+        self._endpoint()
         params = dict(params or {})
         headers = {"Accept": "application/json", "User-Agent": "CryptoSniper/0.21"}
         query = ""
@@ -161,7 +165,7 @@ class WeexAdapter(V3SpotMixin, SpotAdapterBase):
                     "ACCESS-PASSPHRASE": phrase,
                 }
             )
-        url = self.base_url + path + (("?" + query) if query else "")
+        url = self._endpoint() + path + (("?" + query) if query else "")
         return self.transport.request(method, url, headers=headers, body=body or None, timeout=10)
 
 
@@ -170,7 +174,18 @@ class OurbitAdapter(V3SpotMixin, SpotAdapterBase):
     code = "ourbit"
     base_url = "https://api.ourbit.com"
 
+    def validate_market_order(self, intent):
+        from .market_wire import market_wire
+
+        payload = self._ensure(
+            self._request("POST", "/api/v3/order/test", market_wire(self.code, intent), signed=True)
+        )
+        if payload != {}:
+            raise InvalidProviderResponse("ourbit_unexpected_test_receipt")
+        return {"status": "validated_only", "matched": False}
+
     def _request(self, method, path, params=None, signed=False):
+        self._endpoint()
         params = dict(params or {})
         headers = {"Accept": "application/json", "User-Agent": "CryptoSniper/0.21"}
         if signed:
@@ -183,5 +198,5 @@ class OurbitAdapter(V3SpotMixin, SpotAdapterBase):
             ).hexdigest()
             headers["X-OURBIT-APIKEY"] = key
         query = self._query(params)
-        url = self.base_url + path + (("?" + query) if query else "")
+        url = self._endpoint() + path + (("?" + query) if query else "")
         return self.transport.request(method, url, headers=headers, timeout=10)

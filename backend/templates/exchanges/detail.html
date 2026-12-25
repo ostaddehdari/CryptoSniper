@@ -1,4 +1,4 @@
-{% extends 'shell.html' %}{% block title %}{{ account.label }} | CryptoSniper{% endblock %}{% block content %}
+{% extends 'shell.html' %}{% load money_display %}{% block title %}{{ account.label }} | CryptoSniper{% endblock %}{% block content %}
 <section class="s24-page">
   <div class="s24-section-head">
     <div><h1>{{ account.label }}</h1><p>{{ account.exchange.name }} · {{ account.get_environment_display }} · {{ account.credential_hint }}</p></div>
@@ -42,31 +42,57 @@
       <div class="s24-panel-head"><strong>مجوزهای حساب</strong><span class="s24-muted">Secret نمایش داده نمی‌شود</span></div>
       <div class="s24-detail-facts">
         <div class="s24-fact"><span>خواندن حساب</span><strong>{% if account.permissions.can_read %}مجاز{% else %}نامشخص{% endif %}</strong></div>
-        <div class="s24-fact"><span>Spot</span><strong>{% if account.permissions.can_trade_spot %}مجاز{% else %}غیرفعال{% endif %}</strong></div>
-        <div class="s24-fact"><span>Margin</span><strong>{% if account.permissions.can_trade_margin %}مجاز{% else %}غیرفعال{% endif %}</strong></div>
+        <div class="s24-fact"><span>Spot</span><strong>{% if account.permissions.can_trade_spot %}مجاز{% else %}تأیید نشده{% endif %}</strong></div>
+        <div class="s24-fact"><span>Margin</span><strong>{% if account.permissions.can_trade_margin %}مجاز{% else %}تأیید نشده{% endif %}</strong></div>
         <div class="s24-fact"><span>Withdrawal</span><strong>{% if account.permissions.can_withdraw == False %}خاموش · امن{% else %}نامشخص/ناامن{% endif %}</strong></div>
       </div>
+      {% if account.exchange.adapter_code == "nobitex" %}
+      <p class="s24-muted">مجوزهای نوبیتکس: READ و TRADE فعال؛ WITHDRAW و سایر مجوزهای غیرضروری خاموش؛ انقضا و IP مجاز معتبر. خواندن کیف پول، TRADE را اثبات نمی‌کند. فهرست کلیدها فقط با TokenAuth است؛ از پنل نوبیتکس مجوزها را بررسی کنید. <a href="https://apidocs.nobitex.ir/api_key/api-key-guide" target="_blank" rel="noopener noreferrer">راهنمای رسمی</a></p>
+      {% endif %}
     </article>
     <article class="s24-panel">
       <div class="s24-panel-head"><strong>آخرین موجودی</strong><span class="s24-muted">{% if account.last_sync_at %}{{ account.last_sync_at|date:'Y/m/d H:i' }}{% else %}همگام نشده{% endif %}</span></div>
-      {% if balances %}<div class="s24-trade-detail">{% for balance in balances %}<div class="s24-fact"><span>{{ balance.asset.symbol }}</span><strong>{{ balance.total_balance|floatformat:8 }}</strong><small>آزاد {{ balance.free_balance|floatformat:8 }} · قفل {{ balance.locked_balance|floatformat:8 }}</small></div>{% endfor %}</div>{% else %}<div class="s24-empty-inline">پس از Sync، موجودی‌ها اینجا دیده می‌شوند.</div>{% endif %}
+      {% if balances %}<div class="s24-trade-detail">{% for balance in balances %}<div class="s24-fact"><span>{{ balance.asset.symbol }} · {{ balance.get_wallet_scope_display }}</span><strong>{% if balance.asset.symbol == 'USDT' %}{{ balance.total_balance|money_display:balance.asset.symbol }}{% else %}{{ balance.total_balance|floatformat:8 }}{% endif %}</strong><small>آزاد {% if balance.asset.symbol == 'USDT' %}{{ balance.free_balance|money_display:balance.asset.symbol }}{% else %}{{ balance.free_balance|floatformat:8 }}{% endif %} · قفل {% if balance.asset.symbol == 'USDT' %}{{ balance.locked_balance|money_display:balance.asset.symbol }}{% else %}{{ balance.locked_balance|floatformat:8 }}{% endif %} · {{ balance.captured_at|date:"Y/m/d H:i:s" }}</small></div>{% endfor %}</div>{% else %}<div class="s24-empty-inline">پس از Sync، موجودی‌ها اینجا دیده می‌شوند.</div>{% endif %}
     </article>
   </div>
 
+  {% if account.environment == "live" and account.permissions.can_read and account.status != "disabled" %}
+  {% if account.exchange.adapter_code == "nobitex" or account.exchange.adapter_code == "bitunix" %}
+  <div class="s24-panel">
+    <div class="s24-panel-head"><strong>اطلاعات تکمیلی حساب از صرافی</strong></div>
+    <form method="post" action="{% url 'exchange-account-activity' account.pk %}" class="s24-trade-form">{% csrf_token %}
+      {% if account.exchange.adapter_code == "bitunix" %}
+      <label>بازار Spot<input type="text" name="market_symbol" placeholder="BTC/USDT" maxlength="42" dir="ltr" required></label>
+      <p class="s24-muted">سفارش‌های اخیر، کارمزد پرداخت‌شده و نرخ مؤثر تاریخی؛ نه نرخ فعلی حساب.</p>
+      {% else %}
+      <p class="s24-muted">حجم و تعداد معاملات ماهانه و نرخ کارمزد گزارش‌شده بازار تتری و ریالی.</p>
+      {% endif %}
+      <button class="s24-button primary" type="submit">دریافت اطلاعات واقعی حساب</button>
+    </form>
+  </div>
+  {% endif %}{% endif %}
+
   <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><strong>بازارهای این صرافی</strong><span class="s24-status">{{ markets|length }} MARKET</span></div>
-    {% if markets %}<div class="s24-table-scroll"><table class="s24-table"><thead><tr><th>بازار</th><th>نوع</th><th>حداقل سفارش</th><th>گام مقدار</th><th>حداقل ارزش</th><th>اهرم</th></tr></thead><tbody>{% for market in markets %}<tr><td><strong dir="ltr">{{ market.symbol }}</strong></td><td>{{ market.get_market_type_display }}</td><td>{{ market.min_amount|default:'—' }}</td><td>{{ market.amount_step|default:'—' }}</td><td>{{ market.min_notional|default:'—' }}</td><td>{% if market.metadata.leverage_status == 'not_reported' %}—{% else %}{{ market.max_leverage }}×{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="s24-empty-inline">بازارها هنوز همگام نشده‌اند.</div>{% endif %}
+    {% if markets %}<div class="s24-table-scroll"><table class="s24-table"><thead><tr><th>بازار</th><th>نوع</th><th>حداقل سفارش</th><th>گام مقدار</th><th>حداقل ارزش</th><th>اهرم</th></tr></thead><tbody>{% for market in markets %}<tr><td><strong dir="ltr">{{ market.symbol }}</strong></td><td>{{ market.get_market_type_display }}</td><td>{{ market.min_amount|default:'—' }}</td><td>{{ market.amount_step|default:'—' }}</td><td>{{ market.min_notional|money_display:market.quote_asset.symbol }}</td><td>{% if market.metadata.leverage_status == 'not_reported' %}—{% else %}{{ market.max_leverage }}×{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="s24-empty-inline">بازارها هنوز همگام نشده‌اند.</div>{% endif %}
   </div>
 
   {% if account.environment == 'live' %}
   <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><strong>سفارش‌های واقعی این حساب</strong><span class="s24-status">{{ live_orders|length }}</span></div>
-    <div class="s24-trade-detail">{% for order in live_orders %}<div class="s24-fact"><span>{{ order.market.symbol }} · {{ order.get_side_display }} · #{{ order.pk }}</span><strong>{{ order.get_state_display }}</strong><small>اجرا: {{ order.filled_amount }} از {{ order.amount }} · Limit: {{ order.price }}</small>{% if order.side == 'buy' and order.state == 'filled' %}<a class="s24-button" href="{% url 'exchange-manual-close-preview' order.pk %}">بررسی بستن دستی</a>{% endif %}</div>{% empty %}<div class="s24-empty-inline">هنوز سفارش واقعی ثبت نشده است.</div>{% endfor %}</div>
+    <div class="s24-trade-detail">{% for order in live_orders %}<div class="s24-fact"><span>{{ order.market.symbol }} · {{ order.get_side_display }} · #{{ order.pk }}</span><strong>{{ order.get_state_display }}</strong><small>اجرا: {{ order.filled_amount }} از {{ order.amount }} · {{ order.get_order_type_display }}: {{ order.price }}{% if order.provider_fee_amount != None %} · کارمزد گزارش‌شده: {{ order.provider_fee_amount|money_display:order.provider_fee_asset }} {{ order.provider_fee_asset|default:"واحد تأیید نشده" }}{% endif %}</small>{% if order.side == 'buy' and order.state == 'filled' %}<a class="s24-button" href="{% url 'exchange-manual-close-preview' order.pk %}">بررسی بستن دستی</a>{% endif %}</div>{% empty %}<div class="s24-empty-inline">هنوز سفارش واقعی ثبت نشده است.</div>{% endfor %}</div>
   </div>
   <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><strong>ثبت سفارش واقعی Spot</strong><span class="s24-status">{% if live_enabled %}SERVER ENABLED{% else %}SERVER LOCKED{% endif %}</span></div>
-    <p class="s24-muted">فقط Limit Order؛ Live به‌صورت پیش‌فرض قفل است.</p>
-    {% if live_enabled and account.trading_enabled and account.permissions.can_withdraw == False %}
+    <div class="s24-detail-facts">
+      <div class="s24-fact"><span>اتصال خواندن</span><strong>{% if live_readiness.read_authenticated %}تأیید شده{% else %}تأیید نشده{% endif %}</strong></div>
+      <div class="s24-fact"><span>مجوز Spot بدون برداشت</span><strong>{% if live_readiness.spot_scope_verified %}تأیید شده{% else %}تأیید نشده{% endif %}</strong></div>
+      <div class="s24-fact"><span>آمادگی Limit واقعی</span><strong>{% if live_readiness.limit_ready %}آماده{% else %}مسدود{% endif %}</strong></div>
+      <div class="s24-fact"><span>آمادگی Market واقعی</span><strong>{% if live_readiness.market_ready %}آماده{% else %}مسدود{% endif %}</strong></div>
+    </div>
+    <p class="s24-muted">Market فقط پس از پذیرش مستقل صرافی فعال می‌شود. قیمت مرجع Market تضمین قیمت اجرا نیست؛ موجودی و عمق بازار درست پیش از ارسال بررسی می‌شوند.</p>
+    {% for blocker in live_readiness.blockers %}<div class="s24-empty-inline">{{ blocker.label }}</div>{% endfor %}
+    {% if live_readiness.limit_ready %}
     <form method="post" action="{% url 'exchange-live-order' account.pk %}" class="s24-trade-form">{% csrf_token %}{{ live_order_form.as_p }}<button class="s24-button primary">ثبت سفارش واقعی با تأیید من</button></form>
     {% else %}<div class="s24-empty-inline">برای Live، مجوز Read+Spot بدون Withdrawal و فعال‌سازی سرور لازم است.</div>{% endif %}
   </div>

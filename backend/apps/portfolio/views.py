@@ -17,7 +17,7 @@ from apps.marketdata.feeds import get_quote
 from apps.operations.models import ExternalObservation, ExternalTradePolicy
 from apps.signals.models import Signal
 
-from .balances import balances_for
+from .balances import balances_for, capital_by_environment
 from .coverage import coverage_for
 from .external_utils import normalized_external
 from .metrics import summarize, trade_queryset
@@ -31,7 +31,7 @@ def dashboard_context(user, params):
         .order_by("pk")
     )
     selected = str(params.get("account", ""))
-    accounts = all_accounts
+    accounts = [a for a in all_accounts if a.environment != UserExchangeAccount.Environment.SANDBOX]
     if selected:
         account = get_object_or_404(
             UserExchangeAccount, pk=selected if selected.isdigit() else 0, owner=user
@@ -44,6 +44,7 @@ def dashboard_context(user, params):
         .order_by("-created_at"),
     )
     balances, cache_ok = balances_for(accounts, user.base_currency)
+    capital = capital_by_environment(balances)
     usdt_rows = [
         row
         for card in balances
@@ -52,6 +53,15 @@ def dashboard_context(user, params):
     ]
     usdt_total_known = sum((row["available"] for row in usdt_rows), Decimal("0"))
     usdt_unknown = len(accounts) - len(usdt_rows)
+    live_cards = [card for card in balances if card["account"].environment == "live"]
+    live_usdt_rows = [
+        row
+        for card in live_cards
+        for row in card["rows"]
+        if row["asset"] == "USDT" and row["usdt_free_value"] is not None
+    ]
+    live_usdt_total_known = sum((row["available"] for row in live_usdt_rows), Decimal("0"))
+    live_usdt_unknown = len(live_cards) - len(live_usdt_rows)
     btc_by_exchange = {
         market.exchange_id: market
         for market in ExchangeMarket.objects.filter(
@@ -110,6 +120,9 @@ def dashboard_context(user, params):
         "accounts": all_accounts,
         "account_cards": balances,
         "usdt_total_known": usdt_total_known,
+        "capital_usdt": capital,
+        "live_usdt_total_known": live_usdt_total_known,
+        "live_usdt_unknown": live_usdt_unknown,
         "usdt_unknown": usdt_unknown,
         "btc_quotes": btc_quotes,
         "managed_positions": [
@@ -197,12 +210,29 @@ def api_dashboard(request):
             "pnl": data["buckets"],
             "cache_ok": data["cache_ok"],
             "usdt_total_known": data["usdt_total_known"],
+            "capital_usdt": data["capital_usdt"],
+            "live_usdt_total_known": data["live_usdt_total_known"],
+            "live_usdt_unknown": data["live_usdt_unknown"],
             "usdt_unknown": data["usdt_unknown"],
             "accounts": [
                 {
                     "id": c["account"].pk,
+                    "label": c["account"].label,
+                    "exchange": c["account"].exchange.code,
+                    "environment": c["account"].environment,
+                    "connection_status": c["account"].status,
+                    "can_read": bool(c["account"].permissions.get("can_read")),
+                    "spot_free_usdt": next(
+                        (
+                            row["available"]
+                            for row in c["rows"]
+                            if row["asset"] == "USDT" and row["usdt_free_value"] is not None
+                        ),
+                        None,
+                    ),
                     "base_currency": c["base_currency"],
                     "known_valuation": c["valuation"],
+                    "spot_usdt_valuation": c["spot_usdt_valuation"],
                     "known_available_valuation": c["available_valuation"],
                     "complete": c["complete"],
                     "unvalued_assets": c["unknown"],

@@ -228,6 +228,11 @@ CELERY_BEAT_SCHEDULE["paper-feed-staleness"] = {
     "schedule": 30.0,
     "options": {"queue": "trailing", "expires": 25},
 }
+CELERY_BEAT_SCHEDULE["public-header-markets"] = {
+    "task": "marketdata.refresh_header_markets",
+    "schedule": 5.0,
+    "options": {"queue": "market_data", "expires": 4},
+}
 CELERY_BEAT_SCHEDULE["market-display-refresh"] = {
     "task": "marketdata.refresh_watchlists",
     "schedule": 30.0,
@@ -237,6 +242,16 @@ CELERY_BEAT_SCHEDULE["connected-btc-quotes"] = {
     "task": "marketdata.refresh_connected_btc",
     "schedule": 20.0,
     "options": {"queue": "market_data", "expires": 18},
+}
+CELERY_BEAT_SCHEDULE["connected-public-market-catalogs"] = {
+    "task": "exchanges.refresh_public_catalogs",
+    "schedule": 120.0,
+    "options": {"queue": "maintenance", "expires": 100},
+}
+CELERY_BEAT_SCHEDULE["connected-spot-quote-balances"] = {
+    "task": "exchanges.refresh_connected_quotes",
+    "schedule": 120.0,
+    "options": {"queue": "maintenance", "expires": 100},
 }
 CELERY_BEAT_SCHEDULE["managed-spot-balances"] = {
     "task": "exchanges.refresh_managed_balances",

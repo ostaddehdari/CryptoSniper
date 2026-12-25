@@ -48,6 +48,8 @@ def schedule_open(owner, plan, due_at):
         .select_related("exchange_account__exchange", "market")
         .get(pk=plan.pk, owner=owner)
     )
+    if plan.approved_snapshot.get("entry_mode") != "limit":
+        raise ValidationError("زمان‌بندی خودکار فقط برای Limit مجاز است.")
     entry_intent(plan)
     if ScheduledSpotAction.objects.filter(plan=plan, state="pending").exists():
         raise ValidationError("برای این برنامه زمان‌بندی فعال وجود دارد.")

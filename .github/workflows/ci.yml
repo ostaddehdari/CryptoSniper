@@ -59,7 +59,7 @@ jobs:
       - name: Lint and format
         run: |
           uv run ruff check backend tests scripts
-          uv run ruff format --check backend tests scripts
+          uv run ruff format --check --diff backend tests scripts
       - name: Security release gates
         run: |
           uv run python scripts/security_scan.py
@@ -88,6 +88,8 @@ jobs:
           PYMETRICS
       - name: Install browser for UI smoke
         run: uv run playwright install chromium
+      - name: Stage33 targeted workspace browser checks
+        run: uv run python scripts/stage33_workspace_smoke.py
       - name: Real Worker, Beat, HTTP and mobile/desktop smoke
         run: uv run python scripts/smoke.py
       - name: Upload verification evidence

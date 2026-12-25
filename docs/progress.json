@@ -1251,8 +1251,8 @@
     }
   },
   "s31_w07": {
-    "status": "in_progress",
-    "plan_revision": 13,
+    "status": "partial",
+    "plan_revision": 14,
     "source_base": "9c33ee6",
     "implemented": [
       "2s shell ticker single owner",
@@ -1260,13 +1260,16 @@
       "Spot USDT snapshot and dashboard widget",
       "TP4 migration and Paper exits",
       "Paper Market simulator only",
-      "form field errors, submit idempotency and selection guards"
+      "form field errors, submit idempotency and selection guards",
+      "Nobitex mainnet Market buy/sell durable candidate and exact client-ID terminal history recovery",
+      "Bitunix explicit quote-value buy/sell protocol and known-ID detail/deal receipt reconciliation (not product Live submission)"
     ],
     "blocked": [
       "WebSocket provider feeds not yet implemented",
-      "Live Market buy/sell adapter and acceptance not established",
-      "Nobitex permission/receipt evidence missing",
-      "full CI and production deployment pending"
+      "Both providers: independently verified scope and actual provider acceptance missing",
+      "Bitunix product Market submit and exact unknown-ID recovery not accepted; quote sell is not bounded base sell",
+      "Nobitex actual terminal recovery and fee currency evidence missing",
+      "Live-ready production deployment blocked; prior Paper-safe release remains installed"
     ]
   }
 }

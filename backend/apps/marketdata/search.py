@@ -9,7 +9,7 @@ from redis.exceptions import RedisError
 
 from apps.exchanges.models import ExchangeMarket, UserExchangeAccount
 
-SEARCH_TERM = re.compile(r"^[A-Z0-9/_-]{0,48}$")
+SEARCH_TERM = re.compile(r"^[\w /-]{0,48}$")
 
 
 def eligible_markets(user):
@@ -33,15 +33,28 @@ def eligible_markets(user):
     )
 
 
+def watchlist_markets(user):
+    """New market lists use Nobitex USDT Spot; historical market IDs are untouched."""
+    return eligible_markets(user).exclude(
+        Q(exchange__adapter_code="nobitex") & ~Q(market_type="spot", quote_asset__symbol="USDT")
+    )
+
+
+def display_symbol(market):
+    return market.base_asset.symbol if market.quote_asset.symbol == "USDT" else market.symbol
+
+
 def market_is_readable(user, market):
     return eligible_markets(user).filter(pk=market.pk).exists()
 
 
-def search_markets(user, search="", limit=30, *, exchange_id=None):
+def search_markets(user, search="", limit=30, *, exchange_id=None, spot_only=False):
     term = str(search).strip().upper()
     if not SEARCH_TERM.fullmatch(term):
         return []
-    queryset = eligible_markets(user)
+    queryset = watchlist_markets(user)
+    if spot_only:
+        queryset = queryset.filter(market_type=ExchangeMarket.MarketType.SPOT)
     if exchange_id is not None:
         queryset = queryset.filter(exchange_id=exchange_id)
     if term:
@@ -49,6 +62,8 @@ def search_markets(user, search="", limit=30, *, exchange_id=None):
             Q(symbol__icontains=term)
             | Q(base_asset__symbol__istartswith=term)
             | Q(quote_asset__symbol__istartswith=term)
+            | Q(base_asset__name__icontains=term)
+            | Q(quote_asset__name__icontains=term)
             | Q(exchange__name__icontains=term)
         )
     from .feeds import get_quote
@@ -56,7 +71,7 @@ def search_markets(user, search="", limit=30, *, exchange_id=None):
     now = timezone.now()
     results = []
     for market in queryset[: max(1, min(int(limit), 150))]:
-        metadata_fresh = bool(market.synced_at and now - market.synced_at <= timedelta(days=2))
+        metadata_fresh = bool(market.synced_at and now - market.synced_at <= timedelta(minutes=15))
         try:
             quote = get_quote(market)
         except RedisError:
@@ -66,10 +81,12 @@ def search_markets(user, search="", limit=30, *, exchange_id=None):
                 "id": market.pk,
                 "quote": quote,
                 "symbol": market.symbol,
+                "display_symbol": display_symbol(market),
                 "exchange": market.exchange.code,
                 "exchange_name": market.exchange.name,
                 "market_type": market.market_type,
                 "base_asset": market.base_asset.symbol,
+                "asset_name": market.base_asset.name,
                 "quote_asset": market.quote_asset.symbol,
                 "price_step": str(market.price_step) if market.price_step is not None else None,
                 "amount_step": str(market.amount_step) if market.amount_step is not None else None,

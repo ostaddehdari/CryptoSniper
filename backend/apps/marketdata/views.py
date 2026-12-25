@@ -141,6 +141,10 @@ def _fetch_header_ticker():
 @never_cache
 @require_GET
 def api_header_ticker(request):
+    if request.GET.get("layout") == "exchanges":
+        from .header_markets import header_snapshot
+
+        return JsonResponse(header_snapshot())
     return JsonResponse({**_header_ticker_value(), "display_only": True})
 
 

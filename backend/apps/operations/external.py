@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from apps.accounts.audit import record_audit
 from apps.exchanges.adapters import UnsupportedOperationError, get_adapter
-from apps.exchanges.models import Asset, BalanceSnapshot
+from apps.exchanges.models import Asset, BalanceSnapshot, LiveSpotOrder, UserExchangeAccount
 from apps.exchanges.security import get_account_credentials
 
 from .models import AccountControl, ExternalObservation
@@ -234,8 +234,16 @@ def _history_payload(row):
     return {key: _plain(value) for key, value in row.items() if key in _SAFE_HISTORY_KEYS}
 
 
-def _external_id(payload):
+def _external_id(payload, kind="history"):
     symbol = str(payload.get("symbol", "")).upper()
+    if kind == "order":
+        identity = payload.get("order_id")
+        if not symbol or not identity:
+            raise ValidationError("شناسهٔ پایدار سفارش خارجی در پاسخ صرافی وجود ندارد.")
+        value = f"{symbol}:{identity}"
+        if len(value) > 120:
+            raise ValidationError("شناسهٔ سفارش خارجی بیش از حد طولانی است.")
+        return value
     identity = next(
         (
             payload.get(key)
@@ -258,10 +266,26 @@ def _external_id(payload):
 def _save_generic(account, kind, payload):
     if kind == "order":
         payload = {**payload, "observed_open": True}
+    external_id = _external_id(payload, kind)
+    if kind == "order":
+        # Legacy generic rows sometimes used a client ID instead of the actual
+        # provider ID. Retain their observation PK and management links.
+        prior = list(
+            ExternalObservation.objects.filter(
+                account=account,
+                kind="order",
+                payload__order_id=payload["order_id"],
+                payload__symbol=payload["symbol"],
+            )[:2]
+        )
+        if len(prior) > 1:
+            raise ValidationError("چند مشاهده با یک شناسه سفارش وجود دارد؛ تطبیق دستی لازم است.")
+        if prior:
+            external_id = prior[0].external_id
     observation, created = ExternalObservation.objects.update_or_create(
         account=account,
         kind=kind,
-        external_id=_external_id(payload),
+        external_id=external_id,
         defaults={"payload": {**payload, "managed": False}},
     )
     if created:
@@ -279,6 +303,9 @@ def _save_generic(account, kind, payload):
 
 def observe_external_account(account):
     """Refresh bounded read-only observations for every supported real Spot adapter."""
+    account = UserExchangeAccount.objects.select_related("exchange").get(pk=account.pk)
+    if account.environment == "sandbox":
+        return "sandbox_probes_isolated"
     if account.exchange.adapter_code == "binance":
         return _observe_binance(account)
     if (
@@ -295,33 +322,49 @@ def observe_external_account(account):
     permission = adapter.validate_credentials()
     if not permission.can_read or permission.can_withdraw is True:
         raise ValidationError("مجوز امن خواندن تأیید نشد.")
+    credential_marker = (account.credential_key_version, account.credentials_encrypted)
     balances = adapter.fetch_balance()
     orders_supported = True
     scanned_symbols = None
     try:
-        if account.exchange.adapter_code == "bitunix":
-            # Bitunix requires a symbol for pending/list. Scan only owned watchlist
-            # markets and assets actually held; do not claim other pairs are empty.
+        if account.exchange.adapter_code in {"bitunix", "lbank"}:
+            # Symbol-specific endpoints: only mark missing orders for markets
+            # actually scanned, never for unobserved or truncated pages.
             held = [row.asset.upper() for row in balances if row.total > 0]
-            scanned_symbols = set(
+            preferred = list(
+                LiveSpotOrder.objects.filter(
+                    account=account, state__in=("open", "partial", "uncertain", "submitting")
+                )
+                .order_by("market__symbol")
+                .values_list("market__symbol", flat=True)
+                .distinct()[:8]
+            )
+            other = list(
                 account.exchange.markets.filter(market_type="spot", active=True)
                 .filter(
                     models.Q(watchlist_items__watchlist__owner=account.owner)
                     | models.Q(base_asset__symbol__in=held, quote_asset__symbol="USDT")
                 )
+                .order_by("symbol")
                 .values_list("symbol", flat=True)
                 .distinct()[:8]
             )
-            if not scanned_symbols:
-                raise UnsupportedOperationError("no_scanned_bitunix_market")
+            symbols = list(dict.fromkeys(preferred + other))[:8]
+            if not symbols:
+                raise UnsupportedOperationError("no_scanned_spot_market")
             orders = []
-            for symbol in sorted(scanned_symbols):
-                orders.extend(adapter.fetch_open_orders(symbol))
-                if len(orders) > 200:
-                    raise ValidationError("فهرست سفارش‌های باز از سقف خواندن بیشتر است.")
-            scanned_symbols = {symbol.replace("/", "").upper() for symbol in scanned_symbols}
+            scanned_symbols = set()
+            for symbol in symbols:
+                batch = adapter.fetch_open_orders(symbol)
+                if len(orders) + len(batch) > 200:
+                    break
+                orders.extend(batch)
+                if len(batch) < 200:
+                    scanned_symbols.add(symbol.replace("/", "").upper())
         else:
-            orders = list(adapter.fetch_open_orders())[:200]
+            rows = list(adapter.fetch_open_orders())
+            orders = rows[:200]
+            orders_supported = len(rows) < 200
     except UnsupportedOperationError:
         orders = []
         orders_supported = False
@@ -331,6 +374,12 @@ def observe_external_account(account):
         history = []
     now = timezone.now()
     with transaction.atomic():
+        current = UserExchangeAccount.objects.select_for_update().get(pk=account.pk)
+        if (
+            current.status not in {"connected", "restricted"}
+            or (current.credential_key_version, current.credentials_encrypted) != credential_marker
+        ):
+            return "provider_connection_changed"
         for balance in balances:
             if (
                 not balance.free.is_finite()

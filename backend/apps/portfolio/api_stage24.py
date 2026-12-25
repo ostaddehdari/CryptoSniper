@@ -73,7 +73,15 @@ def _live_row(order):
         "kind": "live",
         "id": order.pk,
         "origin": "internal_live",
-        "origin_label": "سفارش Live داخل سایت",
+        "origin_label": (
+            "سفارش Live داخل سایت" if order.external_order_id else "درخواست Live بدون رسید صرافی"
+        ),
+        "provider_id": order.external_order_id or None,
+        "account_id": order.account_id,
+        "account_label": order.account.label,
+        "receipt_verified": bool(
+            order.external_order_id and order.state in {"open", "partial", "filled", "cancelled"}
+        ),
         "market_id": order.market_id,
         "symbol": order.market.symbol,
         "exchange": order.account.exchange.code,
@@ -202,8 +210,22 @@ def _rows(user, view):
         view,
     ).order_by("-observed_at")[:200]
     rows = [_paper_row(row) for row in paper]
-    rows += [_live_row(row) for row in live]
-    rows += [_external_row(row) for row in external]
+    live_rows = [_live_row(row) for row in live]
+    rows += live_rows
+    internal_receipts = {
+        (row["account_id"], row["symbol"], row["provider_id"])
+        for row in live_rows
+        if row["provider_id"]
+    }
+    for item in external:
+        row = _external_row(item)
+        provider_id = item.payload.get("order_id") or item.payload.get("orderId")
+        if (
+            row["category"] == "open_order"
+            and (row["account_id"], row["symbol"], str(provider_id)) in internal_receipts
+        ):
+            continue  # same observed provider order already represented by its durable request
+        rows.append(row)
     rows.sort(key=lambda row: row["updated_at"], reverse=True)
     return rows[:300]
 

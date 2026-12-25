@@ -1,12 +1,23 @@
 name: Stage31 source package for owner acceptance
 on:
   push:
-    branches: [codex/s31-implementation]
+    branches: [codex/s31-implementation, work/s31-w07-market-testnet]
     paths:
       - .github/workflows/release-stage31-candidate.yml
       - scripts/build_stage31_release.py
       - scripts/cryptosniper-stage24-rebuild-run.sh
-      - backend/apps/marketdata/chart.py
+      - backend/apps/marketdata/**
+      - backend/apps/portfolio/**
+      - backend/config/**
+      - backend/static/css/**
+      - backend/apps/exchanges/**
+      - backend/apps/operations/**
+      - backend/apps/tradeplans/**
+      - backend/static/js/**
+      - backend/templates/**
+      - scripts/smoke.py
+      - scripts/stage33_workspace_smoke.py
+      - tests/**
   workflow_dispatch:
 permissions:
   contents: write
@@ -37,7 +48,7 @@ jobs:
           else
             gh release create "$tag" "dist/CryptoSniper-Stage31-${GITHUB_SHA:0:12}.zip" dist/cryptosniper-stage31-run.sh dist/SHA256SUMS.txt dist/build-report.json --target "$GITHUB_SHA" --prerelease \
               --title "CryptoSniper Stage31 owner-entry candidate ${GITHUB_SHA:0:12}" \
-              --notes 'Code candidate for owner credential entry. Behavioral/provider tests deferred by owner. Live trading disabled; no real orders authorized.'
+              --notes 'Immutable code candidate for incremental deployment; require exact SHA CI before install. Live trading remains disabled until provider acceptance. No real orders authorized.'
           fi
       - uses: actions/upload-artifact@v4
         if: always()

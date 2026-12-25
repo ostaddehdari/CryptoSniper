@@ -11,6 +11,7 @@ from .adapters import (
     PermissionReport,
     Ticker,
     UnsafePermissionError,
+    UnsupportedOperationError,
     register_adapter,
 )
 from .spot_base import SpotAdapterBase, canonical_symbol, decimal, observed_at
@@ -21,11 +22,24 @@ class LbankAdapter(SpotAdapterBase):
     code = "lbank"
     base_url = "https://api.lbank.info"
 
+    @property
+    def uses_v3(self):
+        return self.credentials.get("api_version") == "v3"
+
+    def _v3_client(self):
+        self._endpoint()  # Reject unsupported sandbox before any provider read.
+        from .lbank_v3 import LbankV3Client
+
+        return LbankV3Client(self.credentials, transport=self.transport)
+
     @staticmethod
     def _provider_symbol(symbol):
         return str(symbol).replace("/", "_").lower()
 
     def _request(self, method, path, params=None, signed=False):
+        self._endpoint()
+        if signed and self.uses_v3:
+            raise UnsupportedOperationError("lbank_v3_no_v2_signed_fallback")
         params = dict(params or {})
         headers = {"Accept": "application/json", "User-Agent": "CryptoSniper/0.21"}
         if signed:
@@ -51,7 +65,7 @@ class LbankAdapter(SpotAdapterBase):
             )
         encoded = self._query(params)
         body = encoded if method == "POST" else None
-        url = self.base_url + path + (("?" + encoded) if encoded and method == "GET" else "")
+        url = self._endpoint() + path + (("?" + encoded) if encoded and method == "GET" else "")
         payload = self.transport.request(method, url, headers=headers, body=body, timeout=10)
         if not isinstance(payload, (dict, list)):
             raise InvalidProviderResponse("lbank_invalid_response")
@@ -60,6 +74,18 @@ class LbankAdapter(SpotAdapterBase):
         return payload.get("data", payload) if isinstance(payload, dict) else payload
 
     def validate_credentials(self):
+        if self.uses_v3:
+            # Read authentication and wallet schema do not prove trade/withdraw scope.
+            self._v3_client().wallet_rows()
+            return PermissionReport(
+                can_read=True,
+                can_trade_spot=False,
+                can_trade_margin=False,
+                can_withdraw=None,
+                ip_restricted=None,
+                account_reference="lbank-v3-read-only",
+                notes=("lbank_v3_read_only", "lbank_v3_cash_consistency_required"),
+            )
         payload = self._request("POST", "/v2/supplement/api_Restrictions.do", signed=True)
         if not isinstance(payload, dict):
             raise InvalidProviderResponse("lbank_invalid_permissions")
@@ -76,10 +102,17 @@ class LbankAdapter(SpotAdapterBase):
         )
 
     def fetch_balance(self):
+        if self.uses_v3:
+            return self._v3_client().spot_balances()
         payload = self._request("POST", "/v2/supplement/user_info_account.do", signed=True)
         return self._balance_rows(payload.get("balances", []))
 
     def fetch_markets(self):
+        if self.uses_v3:
+            self._endpoint()
+            from .lbank_v3 import read_spot_markets
+
+            return read_spot_markets(self.transport)
         payload = self._request("GET", "/v2/accuracy.do")
         rows = payload if isinstance(payload, list) else payload.get("data", [])
         markets = []
@@ -163,6 +196,8 @@ class LbankAdapter(SpotAdapterBase):
 
     def place_order(self, **intent):
         order_type = str(intent["order_type"]).lower()
+        if order_type != "limit":
+            raise UnsupportedOperationError("lbank_market_quote_receipt_unverified")
         payload = self._request(
             "POST",
             "/v2/supplement/create_order.do",
@@ -180,6 +215,21 @@ class LbankAdapter(SpotAdapterBase):
         item = payload.get("data", payload) if isinstance(payload, dict) else payload
         return self._lbank_order(item, intent)
 
+    def validate_market_order(self, intent):
+        from .market_wire import market_wire
+
+        # The documented test endpoint does not send the order to matching.
+        # It is deliberately separate from place_order and has no fallback.
+        payload = self._request(
+            "POST",
+            "/v2/supplement/create_order_test.do",
+            market_wire(self.code, intent),
+            signed=True,
+        )
+        if not isinstance(payload, dict) or not payload.get("order_id"):
+            raise InvalidProviderResponse("lbank_missing_test_receipt")
+        return {"status": "validated_only", "matched": False}
+
     def cancel_order(self, order_id):
         payload = self._request("POST", "/v2/cancel_order.do", {"order_id": order_id}, signed=True)
         return self._lbank_order(payload)
@@ -191,10 +241,32 @@ class LbankAdapter(SpotAdapterBase):
             raise InvalidProviderResponse("lbank_order_not_found")
         return self._lbank_order(rows[0])
 
-    def fetch_open_orders(self):
-        payload = self._request("POST", "/v2/orders_info_no_deal.do", signed=True)
-        rows = payload.get("orders", payload if isinstance(payload, list) else [])
-        return [self._lbank_order(item) for item in rows]
+    def fetch_open_orders(self, symbol=None):
+        """Bounded legacy V2 observation; V3 requires a separate integration."""
+        if not symbol:
+            raise UnsupportedOperationError("LBank سفارش‌های باز را به تفکیک بازار می‌پذیرد.")
+        orders = []
+        for page in range(1, 3):
+            payload = self._request(
+                "POST",
+                "/v2/orders_info_no_deal.do",
+                {
+                    "symbol": self._provider_symbol(symbol),
+                    "current_page": page,
+                    "page_length": 100,
+                },
+                signed=True,
+            )
+            rows = payload.get("orders") if isinstance(payload, dict) else payload
+            if not isinstance(rows, list) or len(rows) > 100:
+                raise InvalidProviderResponse("lbank_pending_rows_invalid")
+            batch = [self._lbank_order(item) for item in rows]
+            if any(order.symbol != symbol.upper() or not order.order_id for order in batch):
+                raise InvalidProviderResponse("lbank_pending_identity_mismatch")
+            orders.extend(batch)
+            if len(rows) < 100:
+                break
+        return orders
 
     def fetch_trade_history(self):
         payload = self._request(

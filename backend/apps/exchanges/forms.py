@@ -3,26 +3,32 @@ from decimal import Decimal
 
 from django import forms
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import transaction
 
 from .models import Exchange, ExchangeMarket, UserExchangeAccount
+from .nobitex import NobitexAdapter, NobitexKeyPairInvalid
 from .security import set_account_credentials
+
+
+def _validate_secret_field(form, field, value):
+    if value and any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+        form.add_error(field, "کلید نباید فاصله یا نویسه کنترلی داشته باشد.")
+
+
+def _validate_nobitex_pair(form, key, secret):
+    if key and secret:
+        try:
+            NobitexAdapter.validate_key_pair(key, secret)
+        except NobitexKeyPairInvalid:
+            form.add_error("api_secret", "فرمت یا جفت کلید عمومی و خصوصی نوبیتکس معتبر نیست.")
 
 
 class ExchangeConnectionForm(forms.Form):
     exchange = forms.ModelChoiceField(
         label="صرافی",
         queryset=Exchange.objects.none(),
-        widget=forms.Select(attrs={"class": "input"}),
-    )
-    label = forms.CharField(
-        label="نام این اتصال",
-        max_length=80,
-        widget=forms.TextInput(attrs={"class": "input", "placeholder": "مثلاً حساب اصلی یا تمرین"}),
-    )
-    environment = forms.ChoiceField(
-        label="محیط",
-        choices=UserExchangeAccount.Environment.choices,
         widget=forms.Select(attrs={"class": "input"}),
     )
     nobitex_auth_method = forms.ChoiceField(
@@ -32,10 +38,17 @@ class ExchangeConnectionForm(forms.Form):
         required=False,
         widget=forms.Select(attrs={"class": "input"}),
     )
-    api_key = forms.CharField(
-        label="API Key عمومی یا Token",
+    lbank_api_version = forms.ChoiceField(
+        label="نسخه کلید LBank (فقط برای LBank)",
+        choices=(("v3", "V3 · New Trading Engine"), ("v2", "V2 · Old Trading Engine")),
+        initial="v3",
         required=False,
-        strip=True,
+        help_text="نسخه کلید را از API Management صرافی انتخاب کنید؛ V3 فعلاً فقط‌خواندنی است.",
+        widget=forms.Select(attrs={"class": "input"}),
+    )
+    api_key = forms.CharField(
+        label="API Key",
+        max_length=1024,
         widget=forms.PasswordInput(
             attrs={"class": "input", "autocomplete": "new-password", "spellcheck": "false"}
         ),
@@ -43,103 +56,81 @@ class ExchangeConnectionForm(forms.Form):
     api_secret = forms.CharField(
         label="API Secret / کلید خصوصی نوبیتکس",
         required=False,
+        max_length=1024,
         strip=True,
-        help_text="برای API Key نوبیتکس، کلید خصوصیِ نمایش‌داده‌شده هنگام ساخت کلید را وارد کنید.",
         widget=forms.PasswordInput(
             attrs={"class": "input", "autocomplete": "new-password", "spellcheck": "false"}
         ),
     )
     passphrase = forms.CharField(
-        label="Passphrase در صورت نیاز",
+        label="Passphrase (فقط در صورت نیاز صرافی)",
         required=False,
-        strip=True,
+        max_length=1024,
         widget=forms.PasswordInput(
             attrs={"class": "input", "autocomplete": "new-password", "spellcheck": "false"}
         ),
-    )
-    no_withdrawal_confirmed = forms.BooleanField(
-        label="تأیید می‌کنم مجوز برداشت این کلید خاموش است",
-        required=False,
-    )
-    ip_restricted_confirmed = forms.BooleanField(
-        label="کلید را به IP ثابت سرور محدود کرده‌ام",
-        required=False,
     )
 
     def __init__(self, owner, *args, **kwargs):
         self.owner = owner
         super().__init__(*args, **kwargs)
-        self.fields["exchange"].queryset = Exchange.objects.filter(enabled=True)
+        self.fields["exchange"].queryset = Exchange.objects.filter(
+            enabled=True, spot_supported=True
+        ).exclude(adapter_code="simulator")
 
     def clean(self):
         cleaned = super().clean()
         exchange = cleaned.get("exchange")
-        environment = cleaned.get("environment")
         if not exchange:
             return cleaned
-        if exchange.adapter_code == "simulator":
-            cleaned["environment"] = UserExchangeAccount.Environment.PAPER
-            cleaned["api_key"] = ""
-            cleaned["api_secret"] = ""
-            cleaned["passphrase"] = ""
-        elif environment == UserExchangeAccount.Environment.PAPER:
-            self.add_error("environment", "برای Paper، شبیه‌ساز CryptoSniper را انتخاب کنید.")
-        elif (
-            environment == UserExchangeAccount.Environment.SANDBOX
-            and not exchange.sandbox_supported
-        ):
-            self.add_error("environment", "این Adapter هنوز Sandbox تأییدشده ندارد.")
-        elif not cleaned.get("api_key"):
-            self.add_error("api_key", "API Key یا Token برای صرافی واقعی لازم است.")
-        elif (
-            exchange.adapter_code == "nobitex"
-            and (cleaned.get("nobitex_auth_method") or "api_key") == "api_key"
-            and not cleaned.get("api_secret")
-        ):
-            self.add_error(
-                "api_secret", "کلید خصوصی برای API Key نوبیتکس لازم است؛ Token روش جداگانه‌ای است."
-            )
-        elif exchange.adapter_code != "nobitex" and not cleaned.get("api_secret"):
+        for field in ("api_key", "api_secret", "passphrase"):
+            _validate_secret_field(self, field, cleaned.get(field))
+        if exchange.adapter_code == "nobitex":
+            if (cleaned.get("nobitex_auth_method") or "api_key") == "token":
+                cleaned["api_secret"] = ""
+            elif not cleaned.get("api_secret"):
+                self.add_error("api_secret", "کلید خصوصی برای API Key نوبیتکس لازم است.")
+            else:
+                _validate_nobitex_pair(self, cleaned.get("api_key"), cleaned.get("api_secret"))
+        elif not cleaned.get("api_secret"):
             self.add_error("api_secret", "API Secret برای این صرافی لازم است.")
-        elif exchange.adapter_code == "weex" and not cleaned.get("passphrase"):
+        if exchange.adapter_code == "weex" and not cleaned.get("passphrase"):
             self.add_error("passphrase", "Passphrase برای WEEX لازم است.")
-        elif not cleaned.get("no_withdrawal_confirmed"):
-            self.add_error("no_withdrawal_confirmed", "کلید واقعی نباید مجوز برداشت داشته باشد.")
-        if exchange.adapter_code == "nobitex" and cleaned.get("nobitex_auth_method") == "token":
-            cleaned["api_secret"] = ""
-        label = cleaned.get("label", "").strip()
-        if (
-            exchange
-            and UserExchangeAccount.objects.filter(owner=self.owner, exchange=exchange, label=label)
-            .exclude(credentials_encrypted="")
-            .exists()
-        ):
-            self.add_error("label", "اتصالی با این نام قبلاً ساخته شده است.")
+        if UserExchangeAccount.has_active_live_connection(self.owner, exchange):
+            self.add_error(
+                "exchange", "یک اتصال فعال برای این صرافی دارید؛ ابتدا آن را مدیریت کنید."
+            )
         return cleaned
 
+    @transaction.atomic
     def save(self):
+        exchange = self.cleaned_data["exchange"]
+        # Serialize creation and re-enable for the same owner. Existing historical
+        # connections remain intact; only a second active connection is rejected.
+        get_user_model().objects.select_for_update().get(pk=self.owner.pk)
+        if UserExchangeAccount.has_active_live_connection(self.owner, exchange):
+            raise ValidationError("یک اتصال فعال برای این صرافی وجود دارد.")
         account = UserExchangeAccount(
             owner=self.owner,
-            exchange=self.cleaned_data["exchange"],
-            label=self.cleaned_data["label"].strip(),
-            environment=self.cleaned_data["environment"],
+            exchange=exchange,
+            label=f"{exchange.name[:55]} · {uuid.uuid4().hex[:12]}",
+            environment=UserExchangeAccount.Environment.LIVE,
         )
         set_account_credentials(
             account,
             {
-                "api_key": self.cleaned_data.get("api_key", ""),
+                "api_key": self.cleaned_data["api_key"],
                 "api_secret": self.cleaned_data.get("api_secret", ""),
                 "auth_method": (
                     self.cleaned_data.get("nobitex_auth_method") or "api_key"
-                    if self.cleaned_data["exchange"].adapter_code == "nobitex"
+                    if exchange.adapter_code == "nobitex"
                     else ""
                 ),
                 "passphrase": self.cleaned_data.get("passphrase", ""),
-                "no_withdrawal_confirmed": (
-                    "true" if self.cleaned_data.get("no_withdrawal_confirmed") else ""
-                ),
-                "ip_restricted_confirmed": (
-                    "true" if self.cleaned_data.get("ip_restricted_confirmed") else ""
+                "api_version": (
+                    self.cleaned_data.get("lbank_api_version") or "v2"
+                    if exchange.adapter_code == "lbank"
+                    else ""
                 ),
             },
         )
@@ -156,22 +147,25 @@ class NobitexCredentialReplacementForm(forms.Form):
     )
     api_key = forms.CharField(
         label="API Key عمومی یا Token",
+        max_length=1024,
         widget=forms.PasswordInput(attrs={"class": "input", "autocomplete": "new-password"}),
     )
     api_secret = forms.CharField(
         label="کلید خصوصی API Key",
         required=False,
+        max_length=1024,
         widget=forms.PasswordInput(attrs={"class": "input", "autocomplete": "new-password"}),
-    )
-    no_withdrawal_confirmed = forms.BooleanField(label="تأیید می‌کنم مجوز برداشت این کلید خاموش است")
-    ip_restricted_confirmed = forms.BooleanField(
-        label="این کلید به IP سرور محدود شده است", required=False
     )
 
     def clean(self):
         cleaned = super().clean()
-        if cleaned.get("auth_method") == "api_key" and not cleaned.get("api_secret"):
-            self.add_error("api_secret", "کلید خصوصی برای API Key لازم است.")
+        for field in ("api_key", "api_secret"):
+            _validate_secret_field(self, field, cleaned.get(field))
+        if cleaned.get("auth_method") == "api_key":
+            if not cleaned.get("api_secret"):
+                self.add_error("api_secret", "کلید خصوصی برای API Key لازم است.")
+            else:
+                _validate_nobitex_pair(self, cleaned.get("api_key"), cleaned.get("api_secret"))
         if cleaned.get("auth_method") == "token":
             cleaned["api_secret"] = ""
         return cleaned
@@ -185,10 +179,6 @@ class NobitexCredentialReplacementForm(forms.Form):
                 "api_key": self.cleaned_data["api_key"],
                 "api_secret": self.cleaned_data.get("api_secret", ""),
                 "auth_method": self.cleaned_data["auth_method"],
-                "no_withdrawal_confirmed": "true",
-                "ip_restricted_confirmed": (
-                    "true" if self.cleaned_data.get("ip_restricted_confirmed") else ""
-                ),
             },
         )
         account.status = account.Status.PENDING
@@ -211,8 +201,16 @@ class NobitexCredentialReplacementForm(forms.Form):
 class LiveSpotOrderForm(forms.Form):
     market = forms.ModelChoiceField(label="بازار Spot", queryset=ExchangeMarket.objects.none())
     side = forms.ChoiceField(label="جهت", choices=(("buy", "خرید"), ("sell", "فروش")))
+    order_type = forms.ChoiceField(
+        label="نوع سفارش",
+        choices=(("limit", "Limit"), ("market", "Market")),
+        initial="limit",
+        required=False,
+    )
     amount = forms.DecimalField(label="مقدار ارز پایه", min_value=Decimal("0.0000000000000001"))
-    price = forms.DecimalField(label="قیمت Limit", min_value=Decimal("0.0000000000000001"))
+    price = forms.DecimalField(
+        label="قیمت Limit / قیمت مرجع Market", min_value=Decimal("0.0000000000000001")
+    )
     request_key = forms.UUIDField(widget=forms.HiddenInput)
     confirmed = forms.BooleanField(label="ریسک سفارش واقعی را تأیید می‌کنم")
 
@@ -242,6 +240,11 @@ class LiveSpotOrderForm(forms.Form):
             raise ValidationError("مجوز Spot Trading این حساب تأیید نشده است.")
         if account.permissions.get("can_withdraw") is not False:
             raise ValidationError("مجوز برداشت باید صریحاً خاموش و توسط API گزارش شود.")
+        cleaned["order_type"] = cleaned.get("order_type") or "limit"
+        if cleaned["order_type"] == "market":
+            from apps.trading.boundary import require_approved_live_market_provider
+
+            require_approved_live_market_provider(account)
         market = cleaned.get("market")
         amount, price = cleaned.get("amount"), cleaned.get("price")
         if not market or amount is None or price is None:

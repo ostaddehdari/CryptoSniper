@@ -4,42 +4,39 @@
 {% endblock %}
 {% block body %}
 <div class="s24-shell" data-cornix-shell data-api-root="{% url 'home' %}">
-  <aside class="s24-sidebar">
-    <a class="s24-brand" href="{% url 'app-shell' %}#/overview">
-      <span class="s24-brand-mark">⌁</span>
-      <span><strong>CryptoSniper</strong><small>مرکز کنترل معاملات واقعی</small></span>
+  <aside class="s24-sidebar" id="cs-sidebar" aria-label="منوی کناری">
+    <a class="s24-brand" aria-label="CryptoSniper — نمای کلی" title="CryptoSniper" href="{% url 'app-shell' %}#/overview">
+      <span class="s24-brand-mark" aria-hidden="true">⌁</span>
+      <span class="s33-brand-label"><strong>CryptoSniper</strong><small>مرکز کنترل معاملات واقعی</small></span>
     </a>
     <nav class="s24-nav" aria-label="ناوبری اصلی">
-      <a href="{% url 'app-shell' %}#/overview" {% if nav == 'dashboard' %}class="active"{% endif %}>نمای کلی</a>
-      <a href="{% url 'app-shell' %}#/newtrade">معامله جدید</a>
-      <a href="{% url 'app-shell' %}#/trades" {% if nav == 'paper' %}class="active"{% endif %}>معاملات</a>
-      <a href="{% url 'app-shell' %}#/inbox" {% if nav == 'inbox' %}class="active"{% endif %}>صندوق سیگنال</a>
-      <a href="{% url 'watchlists' %}" {% if nav == 'watchlist' %}class="active"{% endif %}>بازارها</a>
-      <a href="{% url 'exchange-center' %}" {% if nav == 'exchanges' %}class="active"{% endif %}>صرافی‌ها</a>
-      <a href="{% url 'manual-list' %}" {% if nav == 'manual' %}class="active"{% endif %}>برنامه‌های معامله</a>
-      <a href="{% url 'alerts' %}" {% if nav == 'alerts' %}class="active"{% endif %}>هشدارها</a>
-      <a href="{% url 'reports' %}" {% if nav == 'reports' %}class="active"{% endif %}>گزارش‌ها</a>
-      <a href="{% url 'telegram-settings' %}" {% if nav == 'settings' %}class="active"{% endif %}>تلگرام و سیگنال‌ها</a>
-      <a href="{% url 'operations' %}" {% if nav == 'operations' %}class="active"{% endif %}>مرکز عملیات</a>
-      <a href="{% url 'system' %}" {% if nav == 'system' %}class="active"{% endif %}>وضعیت سیستم</a>
-      <a href="{% url 'trading-preferences' %}" {% if nav == 'settings' %}class="active"{% endif %}>تنظیمات</a>
+      <a href="{% url 'app-shell' %}#/overview" {% if nav == 'dashboard' %}class="active"{% endif %} title="نمای کلی" aria-label="نمای کلی" data-shell-route="overview"><span class="s33-nav-icon" aria-hidden="true">⌂</span><span class="s33-nav-label">نمای کلی</span></a>
+      <a href="{% url 'app-shell' %}#/newtrade" title="معامله جدید" aria-label="معامله جدید" data-shell-route="newtrade"><span class="s33-nav-icon" aria-hidden="true">+</span><span class="s33-nav-label">معامله جدید</span></a>
+      <a href="{% url 'app-shell' %}#/trades" {% if nav == 'paper' %}class="active"{% endif %} title="معاملات" aria-label="معاملات" data-shell-route="trades"><span class="s33-nav-icon" aria-hidden="true">⇄</span><span class="s33-nav-label">معاملات</span></a>
+      <a href="{% url 'app-shell' %}#/inbox" {% if nav == 'inbox' %}class="active"{% endif %} title="صندوق سیگنال" aria-label="صندوق سیگنال" data-shell-route="inbox"><span class="s33-nav-icon" aria-hidden="true">✉</span><span class="s33-nav-label">صندوق سیگنال</span></a>
+      <a href="{% url 'exchange-center' %}" {% if nav == 'exchanges' %}class="active"{% endif %} title="صرافی‌ها" aria-label="صرافی‌ها"><span class="s33-nav-icon" aria-hidden="true">◇</span><span class="s33-nav-label">صرافی‌ها</span></a>
+      <a href="{% url 'alerts' %}" {% if nav == 'alerts' %}class="active"{% endif %} title="هشدارها" aria-label="هشدارها"><span class="s33-nav-icon" aria-hidden="true">◉</span><span class="s33-nav-label">هشدارها</span></a>
+      <a href="{% url 'reports' %}" {% if nav == 'reports' %}class="active"{% endif %} title="گزارش‌ها" aria-label="گزارش‌ها"><span class="s33-nav-icon" aria-hidden="true">▧</span><span class="s33-nav-label">گزارش‌ها</span></a>
+      <a href="{% url 'trading-preferences' %}" {% if nav == 'settings' %}class="active"{% endif %} title="تنظیمات" aria-label="تنظیمات"><span class="s33-nav-icon" aria-hidden="true">☰</span><span class="s33-nav-label">تنظیمات</span></a>
     </nav>
     <div class="s24-sidebar-foot">
-      <span>{{ request.user.preferred_name|default:request.user.username }}</span>
-      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button type="submit">خروج</button></form>
+      <span class="s33-brand-label">{{ request.user.preferred_name|default:request.user.username }}</span>
+      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button type="submit" aria-label="خروج" title="خروج"><span aria-hidden="true">↪</span><span class="s33-nav-label"> خروج</span></button></form>
     </div>
   </aside>
 
   <main class="s24-workspace" id="main">
     <header class="s24-topbar">
-      <span class="s24-topbar-title">مرکز کنترل معاملات</span>
+      <div class="s33-shell-controls"><button type="button" data-shell-nav-toggle class="s33-control" aria-controls="cs-sidebar" aria-expanded="true" aria-label="جمع کردن منو" title="جمع کردن منو"><span aria-hidden="true">☰</span></button><span class="s24-topbar-title">مرکز کنترل معاملات</span><button type="button" data-shell-theme class="s33-control" aria-label="تم تاریک" aria-pressed="false" title="تم تاریک"><span aria-hidden="true">◐</span></button></div>
       <div class="s24-topbar-right">
         {% block topbar_extra %}{% endblock %}
-        <div class="s24-tickers">
-          <div class="s24-ticker"><span>USDT / USD</span><strong data-shell-usdt-usd>—</strong></div>
-          <div class="s24-ticker"><span>USDT / تومان</span><strong data-shell-usdt-toman>—</strong></div>
+        <div class="s24-tickers" aria-label="قیمت عمومی صرافی‌ها" tabindex="0">
+          <div class="s24-ticker s32-provider-ticker"><div class="s33-provider-heading"><span>نوبیتکس · USDT</span><button type="button" class="s24-live-pill s33-provider-status" data-provider-freshness="nobitex" data-fresh="false" title="بازخوانی وضعیت قیمت نوبیتکس"><i aria-hidden="true"></i><span>ناموجود</span></button></div><div><span>BTC</span><strong data-shell-market="nobitex:BTC/USDT" dir="ltr">—</strong><small data-shell-change="nobitex:BTC/USDT"></small></div><div><span>ETH</span><strong data-shell-market="nobitex:ETH/USDT" dir="ltr">—</strong><small data-shell-change="nobitex:ETH/USDT"></small></div></div>
+          <div class="s24-ticker s32-provider-ticker"><div class="s33-provider-heading"><span>Bitunix · USDT</span><button type="button" class="s24-live-pill s33-provider-status" data-provider-freshness="bitunix" data-fresh="false" title="بازخوانی وضعیت قیمت Bitunix"><i aria-hidden="true"></i><span>ناموجود</span></button></div><div><span>BTC</span><strong data-shell-market="bitunix:BTC/USDT" dir="ltr">—</strong><small data-shell-change="bitunix:BTC/USDT"></small></div><div><span>ETH</span><strong data-shell-market="bitunix:ETH/USDT" dir="ltr">—</strong><small data-shell-change="bitunix:ETH/USDT"></small></div></div>
+          <div class="s24-ticker s32-provider-ticker"><div class="s33-provider-heading"><span>LBank · USDT</span><button type="button" class="s24-live-pill s33-provider-status" data-provider-freshness="lbank" data-fresh="false" title="بازخوانی وضعیت قیمت LBank"><i aria-hidden="true"></i><span>ناموجود</span></button></div><div><span>BTC</span><strong data-shell-market="lbank:BTC/USDT" dir="ltr">—</strong><small data-shell-change="lbank:BTC/USDT"></small></div><div><span>ETH</span><strong data-shell-market="lbank:ETH/USDT" dir="ltr">—</strong><small data-shell-change="lbank:ETH/USDT"></small></div></div>
+          <div class="s24-ticker"><span>USDT / تومان</span><strong data-shell-usdt-toman aria-label="نرخ نوبیتکس به تومان">—</strong></div>
         </div>
-        <div class="s24-live-pill"><i></i><span data-shell-price-status>قیمت عمومی</span><small data-shell-live-time>—</small></div>
+        <div class="s24-live-pill" data-shell-fresh="false"><i aria-hidden="true"></i><span data-shell-price-status>در حال بررسی</span><small data-shell-live-time>—</small></div>
       </div>
     </header>
     <div id="offline-banner" class="offline-banner" role="status" aria-live="polite" hidden>آفلاین هستید؛ اطلاعات بازار تازه نیست و هیچ اقدام معاملاتی تا اتصال دوباره ارسال نمی‌شود.</div>

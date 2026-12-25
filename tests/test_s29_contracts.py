@@ -74,6 +74,11 @@ def fixture_for(code):
             "volume": "0.01",
             "price": "65000",
             "status": "1",
+            "type": "1",
+            "placeStatus": "1",
+            "dealVolume": "0",
+            "leftVolume": "0.01",
+            "ctime": "2026-12-23T10:00:00Z",
         }
         return {
             ("GET", "/api/spot/v1/user/account"): {
@@ -170,7 +175,7 @@ def test_provider_read_submit_cancel_and_reconcile_contract_fixture(code):
     adapter = get_adapter(code, credentials=credentials)
     adapter.transport = transport
     permissions = adapter.validate_credentials()
-    if code == "nobitex":
+    if code in {"nobitex", "bitunix"}:
         # A wallet read does not prove Spot access or the absence of withdrawal rights.
         assert permissions.can_read and not permissions.safe_for_trading
         assert permissions.can_withdraw is None
@@ -198,7 +203,9 @@ def test_provider_read_submit_cancel_and_reconcile_contract_fixture(code):
     assert adapter.cancel_order(receipt.order_id).order_id == receipt.order_id
     assert adapter.fetch_order(receipt.order_id).order_id == receipt.order_id
     open_orders = (
-        adapter.fetch_open_orders("BTC/USDT") if code == "bitunix" else adapter.fetch_open_orders()
+        adapter.fetch_open_orders("BTC/USDT")
+        if code in {"bitunix", "lbank"}
+        else adapter.fetch_open_orders()
     )
     assert open_orders[0].order_id == receipt.order_id
     if code == "bitunix":
@@ -264,4 +271,6 @@ def test_nobitex_open_orders_uses_current_spot_filter():
         "details": ["2"],
         "status": ["open"],
         "tradeType": ["spot"],
+        "page": ["1"],
+        "pageSize": ["100"],
     }

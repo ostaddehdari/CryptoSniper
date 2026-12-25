@@ -1,6 +1,7 @@
 """Real service + browser smoke test. Run only against a disposable local development DB."""
 
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -154,7 +155,8 @@ def main():
                 page.wait_for_url("**/dashboard/")
                 page.locator("[data-cs24-root]").wait_for()
                 page.get_by_role("heading", name="نمای کلی").wait_for()
-                page.get_by_text("USDT / USD", exact=True).wait_for()
+                assert page.locator("[data-shell-market]").count() == 6
+                assert page.get_by_text("USDT / USD", exact=True).count() == 0
                 page.get_by_text("USDT / تومان", exact=True).wait_for()
                 assert page.locator(".s24-tickers a").count() == 0
                 assert page.locator(".s24-sidebar").count() == 1
@@ -168,7 +170,8 @@ def main():
                 page.get_by_role("heading", name="پروفایل").wait_for()
                 page.screenshot(path=str(artifacts / "profile-desktop.png"), full_page=True)
                 page.goto(base + "/settings/trading/")
-                page.get_by_role("heading", name="پیش‌فرض‌های معامله").wait_for()
+                page.get_by_role("heading", name="تنظیمات", exact=True).wait_for()
+                assert page.get_by_role("button", name="ارسال کد", exact=True).is_visible()
                 assert Decimal(page.locator('[name="tp1_percent"]').input_value()) == Decimal("10")
                 assert Decimal(page.locator('[name="tp2_percent"]').input_value()) == Decimal("10")
                 assert Decimal(page.locator('[name="tp3_percent"]').input_value()) == Decimal("80")
@@ -180,12 +183,28 @@ def main():
                 page.get_by_role("heading", name="اتصال‌ها و حساب‌های صرافی").wait_for()
                 page.screenshot(path=str(artifacts / "exchanges-empty-desktop.png"), full_page=True)
                 page.get_by_role("link", name="افزودن اولین اتصال").click()
-                page.locator("#id_exchange").select_option(label="شبیه‌ساز CryptoSniper")
-                page.get_by_label("نام این اتصال").fill("حساب تمرین مرورگر")
-                page.get_by_role("button", name="ذخیره و بررسی امن اتصال").click()
-                page.wait_for_url("**/exchanges/*/")
+                page.locator("#id_exchange").wait_for()
+                assert "شبیه‌ساز CryptoSniper" not in page.locator("#id_exchange").inner_text()
+                assert page.locator("#id_label").count() == 0
+                assert page.locator("#id_environment").count() == 0
+                assert page.locator("#id_no_withdrawal_confirmed").count() == 0
+                assert page.locator("#id_api_key").get_attribute("type") == "password"
+                # Preserve the real worker/market/browser smoke via a disposable Paper
+                # fixture. Do not send fake API credentials to an actual exchange.
+                from apps.exchanges.security import set_account_credentials
+                from apps.exchanges.tasks import sync_exchange_account
+
+                account = UserExchangeAccount(
+                    owner=user,
+                    exchange=Exchange.objects.get(code="simulator"),
+                    label="حساب تمرین مرورگر",
+                    environment="paper",
+                )
+                set_account_credentials(account, {})
+                account.save()
+                sync_exchange_account.apply_async(args=[account.pk], queue="maintenance")
+                page.goto(base + f"/exchanges/{account.pk}/")
                 page.get_by_role("heading", name="حساب تمرین مرورگر").wait_for()
-                account = UserExchangeAccount.objects.get(owner=user)
                 wait_for(
                     lambda: UserExchangeAccount.objects.get(pk=account.pk).status == "connected"
                 )
@@ -222,9 +241,16 @@ def main():
 
                 def ticker_fixture(route):
                     ticker_times.append(time.monotonic())
-                    route.fulfill(json={"usdt_usd": "1.00", "usdt_toman": "90000"})
+                    route.fulfill(
+                        json={
+                            "markets": {
+                                "nobitex": {"BTC/USDT": {"price": "65000", "stale": False}}
+                            },
+                            "toman": {"price": "90000", "stale": False},
+                        }
+                    )
 
-                page.route("**/api/v1/markets/header-ticker/", ticker_fixture)
+                page.route("**/api/v1/markets/header-ticker/**", ticker_fixture)
                 page.goto(base + "/app/#/newtrade")
                 page.locator("[data-cs24-root]").wait_for()
                 page.get_by_role("heading", name="معامله جدید").wait_for()
@@ -235,6 +261,11 @@ def main():
                 ) as market_response:
                     page.locator("[data-account-select]").select_option(str(account.pk))
                 assert market_response.value.status == 200
+                wait_for(lambda: "USDT" in page.locator("[data-spot-usdt]").inner_text())
+                assert "کل:" in page.locator("[data-spot-usdt-meta]").inner_text()
+                assert re.fullmatch(
+                    r"[\d,]+\.\d USDT", page.locator("[data-spot-usdt]").inner_text().strip()
+                )
                 page.locator(f'[data-market-id="{smoke_market.pk}"]').wait_for()
                 with page.expect_response(
                     lambda res: (
@@ -253,15 +284,40 @@ def main():
                 deadline = time.monotonic() + 8
                 while len(ticker_times) < 3 and time.monotonic() < deadline:
                     page.wait_for_timeout(100)
+                bitcoin_price = page.locator('[data-shell-market="nobitex:BTC/USDT"]')
+                assert "65,000" in bitcoin_price.inner_text()
                 assert len(ticker_times) >= 3, ticker_times
                 gaps = [b - a for a, b in zip(ticker_times, ticker_times[1:], strict=False)]
                 assert all(1.5 < gap < 3.2 for gap in gaps), gaps
-                page.unroute("**/api/v1/markets/header-ticker/", ticker_fixture)
+                page.unroute("**/api/v1/markets/header-ticker/**", ticker_fixture)
                 print("PASS W07 single two-second header ticker and incremental candle request")
                 page.locator('[data-newtrade-form] [name="entry_price"]').fill("65000")
                 page.locator('[data-newtrade-form] [name="tp1"]').fill("70000")
                 page.locator('[data-newtrade-form] [name="stop_loss"]').fill("60000")
-                page.locator('[data-newtrade-form] [name="capital"]').fill("50")
+                page.locator("[data-fix-loss-value]").fill("4")
+                with page.expect_response(
+                    lambda res: "/manual/fix-loss/" in res.url
+                ) as fix_response:
+                    page.locator("[data-fix-loss-apply]").click()
+                assert fix_response.value.status == 200, fix_response.value.text()
+                calculated = fix_response.value.json()
+                assert Decimal(calculated["estimated_loss"]) <= Decimal("4")
+                page.locator("[data-fix-loss-results]").wait_for()
+                assert (
+                    page.locator('[data-newtrade-form] [name="capital"]').input_value()
+                    == calculated["capital"]
+                )
+                assert re.fullmatch(
+                    r"[\d,]+\.\d USDT", page.locator("[data-fix-loss-capital]").inner_text().strip()
+                )
+                page.locator('[data-newtrade-form] [name="stop_loss"]').fill("59000")
+                assert page.locator('[data-newtrade-form] [name="capital"]').input_value() == ""
+                page.locator('[data-newtrade-form] [name="stop_loss"]').fill("60000")
+                page.locator("[data-fix-loss-apply]").click()
+                page.locator("[data-fix-loss-results]").wait_for()
+                print(
+                    "PASS Fix Loss unified New Trade: exact capital, one-decimal USDT, invalidation"
+                )
                 drafts_before = TradePlan.objects.filter(owner=user).count()
                 with page.expect_response(
                     lambda res: "/api/v1/manual/plans/" in res.url and res.request.method == "POST"
@@ -398,7 +454,8 @@ def main():
                 page.goto(base + "/dashboard/")
                 page.locator("[data-cs24-root]").wait_for()
                 page.get_by_role("heading", name="نمای کلی").wait_for()
-                page.get_by_text("USDT / USD", exact=True).wait_for()
+                assert page.locator("[data-shell-market]").count() == 6
+                assert page.get_by_text("USDT / USD", exact=True).count() == 0
                 page.get_by_text("USDT / تومان", exact=True).wait_for()
                 assert page.locator(".s24-tickers a").count() == 0
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -504,10 +561,10 @@ def main():
                 page.screenshot(path=str(artifacts / "manual-form-mobile.png"), full_page=True)
                 page.set_viewport_size({"width": 1440, "height": 1000})
                 page.goto(base + "/watchlist/")
-                page.get_by_role("heading", name="دیده‌بان بازار").wait_for()
+                page.get_by_role("heading", name="بازارها", exact=True).wait_for()
                 page.get_by_role("button", name="＋").first.click()
                 page.wait_for_url("**/watchlist/?list=*")
-                page.get_by_text("BTC/USDT", exact=True).first.wait_for()
+                page.get_by_role("button", name="BTC", exact=True).first.wait_for()
                 page.screenshot(path=str(artifacts / "watchlist-desktop.png"), full_page=True)
                 watch_market_id = int(
                     page.get_by_role("link", name="معامله دستی")
@@ -539,7 +596,7 @@ def main():
                 assert page.evaluate("document.activeElement.matches(':focus-visible')")
                 page.goto(base + "/watchlist/")
                 page.get_by_role("button", name="بروزرسانی").click()
-                page.get_by_role("heading", name="دیده‌بان بازار").wait_for()
+                page.get_by_role("heading", name="بازارها", exact=True).wait_for()
                 for width in (320, 390, 768):
                     page.set_viewport_size({"width": width, "height": 844})
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
@@ -569,7 +626,9 @@ def main():
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 page.screenshot(path=str(artifacts / "exchanges-mobile.png"), full_page=True)
                 page.set_viewport_size({"width": 390, "height": 844})
-                page.locator(".s24-sidebar").get_by_role("link", name="وضعیت سیستم").click()
+                sidebar = page.locator(".s24-sidebar")
+                assert sidebar.get_by_role("link", name="وضعیت سیستم").count() == 0
+                page.goto(base + "/system/")
                 page.wait_for_url("**/system/")
                 page.get_by_role("heading", name="وضعیت سرویس‌ها").wait_for()
                 page.get_by_text("ماتریس آمادگی موتور", exact=True).wait_for()

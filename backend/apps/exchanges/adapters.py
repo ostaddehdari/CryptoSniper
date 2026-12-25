@@ -18,6 +18,14 @@ class AuthenticationError(AdapterError):
     code = "authentication_error"
 
 
+class NobitexPermissionDenied(AuthenticationError):
+    code = "nobitex_permission_denied"
+
+
+class NobitexUserInactive(AuthenticationError):
+    code = "nobitex_user_inactive"
+
+
 class UnsafePermissionError(AdapterError):
     code = "unsafe_permissions"
 
@@ -114,6 +122,7 @@ class Ticker:
     symbol: str
     price: Decimal
     observed_at: datetime
+    provider_timestamp_verified: bool = False
 
 
 @dataclass(frozen=True)
@@ -129,6 +138,9 @@ class Order:
     average_price: Decimal | None
     status: OrderStatus
     created_at: datetime
+    fee_amount: Decimal | None = None
+    fee_asset: str | None = None
+    filled_quote: Decimal | None = None
 
 
 @dataclass(frozen=True)

@@ -37,6 +37,13 @@ def app_shell(request):
     )
 
 
+@login_required
+@require_GET
+def portfolio_redirect(request):
+    """Compatibility route; portfolio is part of the unified workspace."""
+    return redirect(reverse("app-shell") + "#/overview")
+
+
 @require_GET
 def web_manifest(request):
     response = JsonResponse(

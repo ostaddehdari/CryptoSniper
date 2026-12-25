@@ -1,3 +1,4 @@
+import logging
 import uuid
 
 from django.contrib import messages
@@ -26,6 +27,10 @@ from .live_entry import entry_intent, signed_intent, verify_intent
 from .models import ScheduledSpotAction, TradePlan
 from .scheduling import cancel_schedule, parse_owner_time, schedule_open
 from .service import approve_plan, create_draft, update_draft
+
+
+logger = logging.getLogger(__name__)
+DRAFT_STORAGE_ERROR = "ثبت طرح معامله در پایگاه داده ممکن نشد؛ دوباره تلاش کنید."
 
 
 def _retry_preview(operation, account, market):
@@ -166,8 +171,11 @@ def new_plan(request):
         try:
             plan, _ = _create_with_fee_refresh(request.user, form.cleaned_data)
             return redirect("manual-preview", pk=plan.pk)
-        except (ValidationError, IntegrityError) as error:
-            form.add_error(None, "؛ ".join(getattr(error, "messages", [str(error)])))
+        except ValidationError as error:
+            form.add_error(None, "؛ ".join(error.messages))
+        except IntegrityError:
+            logger.warning("tradeplan_draft_storage_error")
+            form.add_error(None, DRAFT_STORAGE_ERROR)
     return render(request, "tradeplans/form.html", _form_context(form, request))
 
 
@@ -369,7 +377,12 @@ def api_create(request):
         return JsonResponse(
             {"error": "؛ ".join(e.messages), "code": getattr(e, "code", None)}, status=422
         )
-    except (ValueError, IntegrityError) as e:
+    except IntegrityError:
+        logger.warning("tradeplan_draft_storage_error")
+        return JsonResponse(
+            {"error": DRAFT_STORAGE_ERROR, "code": "draft_storage_error"}, status=503
+        )
+    except ValueError as e:
         return JsonResponse({"error": str(e)}, status=400)
 
 

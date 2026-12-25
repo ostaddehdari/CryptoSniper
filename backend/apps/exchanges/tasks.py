@@ -139,7 +139,6 @@ def refresh_public_catalog(exchange_id):
         cache.delete(key)
 
 
-
 @shared_task(name="exchanges.refresh_connected_quotes", time_limit=30)
 def refresh_connected_quotes():
     """Schedule bounded round-robin reads even without an open trade."""

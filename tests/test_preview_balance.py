@@ -81,9 +81,9 @@ def test_idle_readable_quote_background_refresh(django_user_model, monkeypatch):
         lambda self: [Balance("USDT", D("25.5"), D("1")), Balance("BTC", D("2"), D("0"))],
     )
     assert refresh_account_quote_balances(account.pk) == "refreshed"
-    row = BalanceSnapshot.objects.filter(
-        exchange_account=account, asset=market.quote_asset
-    ).latest("captured_at")
+    row = BalanceSnapshot.objects.filter(exchange_account=account, asset=market.quote_asset).latest(
+        "captured_at"
+    )
     assert row.free_balance == D("25.5")
     assert row.captured_at > timezone.now() - timedelta(minutes=1)
     account.refresh_from_db()

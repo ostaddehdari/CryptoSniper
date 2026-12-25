@@ -145,7 +145,6 @@ def exchange_account_detail(request, pk):
     )
 
 
-
 @login_required
 @never_cache
 @require_POST
@@ -175,15 +174,14 @@ def exchange_account_activity(request, pk):
             else read_profile_summary(account)
         )
     except (AdapterError, ValidationError, ImproperlyConfigured, ArithmeticError):
-        messages.error(
-            request, "اطلاعات تکمیلی از API حساب دریافت نشد؛ مجوز خواندن را بررسی کنید."
-        )
+        messages.error(request, "اطلاعات تکمیلی از API حساب دریافت نشد؛ مجوز خواندن را بررسی کنید.")
         return redirect("exchange-account-detail", pk=pk)
     return render(
         request,
         "exchanges/activity.html",
         {"account": account, "market": market, "activity": activity, "nav": "exchanges"},
     )
+
 
 @login_required
 @require_POST

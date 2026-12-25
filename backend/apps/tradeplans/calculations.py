@@ -120,9 +120,7 @@ def build_preview(data, now=None):
     entry_fee = notional * fee_rate
     exit_fee = notional * fee_rate  # indicative: actual exit price/fee will differ
     output_fee = (
-        live_market
-        and market.market_type == "spot"
-        and account.exchange.adapter_code == "nobitex"
+        live_market and market.market_type == "spot" and account.exchange.adapter_code == "nobitex"
     )
     required_cash = (notional / leverage + (ZERO if output_fee else entry_fee)) * reserve_factor
     estimated_base_fee = quantity * fee_rate if output_fee else None

@@ -233,7 +233,9 @@ def ensure_preview_fee(account, market):
         return require_fee(account, market)
     except FeeUnavailable as error:
         if error.code not in {
-            "fee_missing", "fee_stale", "fee_contract_unavailable"
+            "fee_missing",
+            "fee_stale",
+            "fee_contract_unavailable",
         } or not refresh_authorized(account, market):
             raise
     from .adapters import AdapterError

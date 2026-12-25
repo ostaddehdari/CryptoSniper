@@ -42,10 +42,13 @@
       <div class="s24-panel-head"><strong>مجوزهای حساب</strong><span class="s24-muted">Secret نمایش داده نمی‌شود</span></div>
       <div class="s24-detail-facts">
         <div class="s24-fact"><span>خواندن حساب</span><strong>{% if account.permissions.can_read %}مجاز{% else %}نامشخص{% endif %}</strong></div>
-        <div class="s24-fact"><span>Spot</span><strong>{% if account.permissions.can_trade_spot %}مجاز{% else %}غیرفعال{% endif %}</strong></div>
-        <div class="s24-fact"><span>Margin</span><strong>{% if account.permissions.can_trade_margin %}مجاز{% else %}غیرفعال{% endif %}</strong></div>
+        <div class="s24-fact"><span>Spot</span><strong>{% if account.permissions.can_trade_spot %}مجاز{% else %}تأیید نشده{% endif %}</strong></div>
+        <div class="s24-fact"><span>Margin</span><strong>{% if account.permissions.can_trade_margin %}مجاز{% else %}تأیید نشده{% endif %}</strong></div>
         <div class="s24-fact"><span>Withdrawal</span><strong>{% if account.permissions.can_withdraw == False %}خاموش · امن{% else %}نامشخص/ناامن{% endif %}</strong></div>
       </div>
+      {% if account.exchange.adapter_code == "nobitex" %}
+      <p class="s24-muted">مجوزهای نوبیتکس: READ و TRADE فعال؛ WITHDRAW و سایر مجوزهای غیرضروری خاموش؛ انقضا و IP مجاز معتبر. خواندن کیف پول، TRADE را اثبات نمی‌کند. فهرست کلیدها فقط با TokenAuth است؛ از پنل نوبیتکس مجوزها را بررسی کنید. <a href="https://apidocs.nobitex.ir/api_key/api-key-guide" target="_blank" rel="noopener noreferrer">راهنمای رسمی</a></p>
+      {% endif %}
     </article>
     <article class="s24-panel">
       <div class="s24-panel-head"><strong>آخرین موجودی</strong><span class="s24-muted">{% if account.last_sync_at %}{{ account.last_sync_at|date:'Y/m/d H:i' }}{% else %}همگام نشده{% endif %}</span></div>

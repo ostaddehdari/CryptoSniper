@@ -1,12 +1,21 @@
 import base64
+import io
 from decimal import Decimal
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from apps.exchanges.adapters import get_adapter
+from apps.exchanges.adapters import (
+    AuthenticationError,
+    NobitexPermissionDenied,
+    NobitexUserInactive,
+    UnsupportedOperationError,
+    get_adapter,
+)
 from apps.exchanges.bitunix import BitunixAdapter
 from apps.exchanges.lbank import LbankAdapter
 from apps.exchanges.nobitex import NobitexAdapter, NobitexKeyPairInvalid, NobitexPrivateKeyRequired
+from apps.exchanges.spot_base import JsonHttpTransport
 from apps.exchanges.spot_v3 import OurbitAdapter, WeexAdapter
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -153,10 +162,16 @@ def test_nobitex_api_key_signs_exact_get_query_and_post_body():
         transport=transport,
         clock=lambda: 1700000000000,
     )
-    assert adapter.validate_credentials().can_read
+    report = adapter.validate_credentials()
+    assert report.can_read and not report.safe_for_trading and report.can_withdraw is None
+    assert "nobitex_key_management_token_only" in report.notes
+    with pytest.raises(UnsupportedOperationError, match="nobitex_key_management_token_only"):
+        adapter._request("GET", "/apikeys/list", signed=True)
+    assert len(transport.calls) == 1
     adapter._request("POST", "/market/orders/status", {"id": 123}, signed=True)
     adapter._request("GET", "/users/wallets/list", {"page": "1 2"}, signed=True)
     for method, url, headers, body, _ in transport.calls:
+        assert headers["User-Agent"] == "TraderBot/CryptoSniper-0.21"
         assert headers["Nobitex-Key"] == public
         assert headers["Nobitex-Timestamp"] == "1700000000"
         assert "Authorization" not in headers and secret not in str((url, headers, body))
@@ -234,3 +249,28 @@ def test_bitunix_double_sha_signature_and_unverified_manual_confirmation():
     _, url, headers, _, _ = transport.calls[0]
     assert len(headers["sign"]) == 64
     assert "bx-secret" not in url and "bx-secret" not in headers["sign"]
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (b'{"detail":"Permission denied."}', NobitexPermissionDenied),
+        (b'{"detail":"User inactive or deleted."}', NobitexUserInactive),
+        (b'{"detail":"unrecognized sensitive provider diagnostic"}', AuthenticationError),
+        (b"not-json", AuthenticationError),
+    ],
+)
+def test_nobitex_401_documented_errors_are_classified_without_raw_detail(
+    monkeypatch, payload, expected
+):
+    class DeniedOpener:
+        def open(self, request, timeout):
+            raise HTTPError(request.full_url, 401, "Unauthorized", {}, io.BytesIO(payload))
+
+    monkeypatch.setattr("apps.exchanges.spot_base.build_opener", lambda *_: DeniedOpener())
+    with pytest.raises(expected) as caught:
+        JsonHttpTransport().request(
+            "GET", "https://apiv2.nobitex.ir/users/wallets/list", headers={"Nobitex-Key": "fixture"}
+        )
+    assert type(caught.value) is expected
+    assert "sensitive provider diagnostic" not in str(caught.value)

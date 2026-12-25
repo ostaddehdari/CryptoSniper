@@ -112,6 +112,10 @@ def exchange_account_detail(request, pk):
         "nobitex_key_pair_invalid": (
             "فرمت یا جفت کلید عمومی و خصوصی نوبیتکس معتبر نیست؛ اطلاعات را دوباره وارد کنید."
         ),
+        "nobitex_permission_denied": (
+            "نوبیتکس مجوز این درخواست را رد کرد؛ READ و TRADE را در پنل کلید بررسی کنید."
+        ),
+        "nobitex_user_inactive": "نوبیتکس حساب را غیرفعال یا حذف‌شده گزارش کرد.",
         "adapter_error": "ارتباط با صرافی کامل نشد؛ بعداً دوباره همگام‌سازی کنید.",
     }
     return render(
@@ -452,6 +456,12 @@ def _live_readiness(account):
         block("read_unverified", "اتصال و مجوز خواندن تأیید نشده است.")
     if not spot_scope_verified:
         block("spot_scope_unverified", "مجوز Spot و خاموش بودن برداشت تأیید نشده است.")
+        if provider == "nobitex":
+            block(
+                "nobitex_key_management_token_only",
+                "نوبیتکس: READ و TRADE و نبود WITHDRAW را در پنل کلید بررسی کنید؛ "
+                "API فهرست کلیدها با امضای API Key در دسترس نیست.",
+            )
         if account.permissions.get("can_trade_spot") is not True:
             block("spot_permission_missing", "مجوز معامله Spot از پاسخ صرافی تأیید نشده است.")
         if account.permissions.get("can_withdraw") is True:

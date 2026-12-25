@@ -18,6 +18,14 @@ class AuthenticationError(AdapterError):
     code = "authentication_error"
 
 
+class NobitexPermissionDenied(AuthenticationError):
+    code = "nobitex_permission_denied"
+
+
+class NobitexUserInactive(AuthenticationError):
+    code = "nobitex_user_inactive"
+
+
 class UnsafePermissionError(AdapterError):
     code = "unsafe_permissions"
 

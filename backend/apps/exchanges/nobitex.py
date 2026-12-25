@@ -78,10 +78,15 @@ class NobitexAdapter(SpotAdapterBase):
     base_url = "https://apiv2.nobitex.ir"
     sandbox_url = "https://testnetapiv2.nobitex.ir"
 
+    def _auth_mode(self):
+        return self.credentials.get("auth_method") or (
+            "api_key" if self.credentials.get("api_secret") else "token"
+        )
+
     def _auth_headers(self, method, full_path, body):
         key = self.credentials.get("api_key", "")
         secret = self.credentials.get("api_secret", "")
-        mode = self.credentials.get("auth_method") or ("api_key" if secret else "token")
+        mode = self._auth_mode()
         if not key or mode not in {"token", "api_key"}:
             raise AuthenticationError("اطلاعات احراز هویت نوبیتکس کامل نیست.")
         if mode == "token":
@@ -129,7 +134,11 @@ class NobitexAdapter(SpotAdapterBase):
         return raw
 
     def _request(self, method, path, params=None, signed=False):
-        headers = {"Accept": "application/json", "User-Agent": "CryptoSniper/0.21"}
+        # Key management is TokenAuth-only, not a signed READ/TRADE endpoint.
+        # Never use a trading key for this probe or fall back to legacy login.
+        if signed and path.startswith("/apikeys/") and self._auth_mode() == "api_key":
+            raise UnsupportedOperationError("nobitex_key_management_token_only")
+        headers = {"Accept": "application/json", "User-Agent": "TraderBot/CryptoSniper-0.21"}
         body = None
         query = ""
         if method in {"GET", "DELETE"}:
@@ -167,7 +176,11 @@ class NobitexAdapter(SpotAdapterBase):
             can_withdraw=None,
             ip_restricted=None,
             account_reference=str(payload.get("profile", "nobitex")),
-            notes=("nobitex_permissions_unverified",),
+            notes=(
+                "nobitex_permissions_unverified",
+                "nobitex_key_management_token_only",
+                "nobitex_read_does_not_prove_trade",
+            ),
         )
 
     def fetch_account_fee(self, quote_asset):

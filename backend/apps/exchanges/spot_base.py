@@ -21,6 +21,8 @@ from .adapters import (
     ExchangeAdapter,
     InvalidProviderResponse,
     Market,
+    NobitexPermissionDenied,
+    NobitexUserInactive,
     Order,
     OrderStatus,
     UnsupportedOperationError,
@@ -47,6 +49,17 @@ class JsonHttpTransport:
             with build_opener(_NoRedirect()).open(request, timeout=timeout) as response:  # noqa: S310
                 raw = response.read()
         except HTTPError as error:
+            if error.code == 401 and headers and "Nobitex-Key" in headers:
+                # Decode only documented fixed messages; never surface the raw response.
+                try:
+                    failure = json.loads(error.read(4096))
+                except (ValueError, OSError):
+                    failure = None
+                detail = failure.get("detail") if isinstance(failure, dict) else None
+                if detail == "Permission denied.":
+                    raise NobitexPermissionDenied("nobitex_permission_denied") from None
+                if detail == "User inactive or deleted.":
+                    raise NobitexUserInactive("nobitex_user_inactive") from None
             if error.code in {401, 403}:
                 raise AuthenticationError("صرافی اطلاعات اتصال را نپذیرفت.") from error
             raise InvalidProviderResponse(f"provider_http_{error.code}") from error

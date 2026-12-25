@@ -33,6 +33,11 @@ def test_read_only_account_does_not_imply_trade_scope(client, django_user_model,
     assert live["limit_ready"] is False and live["market_ready"] is False
     assert "spot_scope_unverified" in {item["code"] for item in live["blockers"]}
     assert "server_disabled" in {item["code"] for item in live["blockers"]}
+    if provider == "nobitex":
+        assert "nobitex_key_management_token_only" in {item["code"] for item in live["blockers"]}
+        detail = client.get(reverse("exchange-account-detail", args=[account.pk]))
+        assert detail.status_code == 200
+        assert b"https://apidocs.nobitex.ir/api_key/api-key-guide" in detail.content
 
     account.permissions = {"can_read": True, "can_trade_spot": True, "can_withdraw": False}
     account.save(update_fields=["permissions"])

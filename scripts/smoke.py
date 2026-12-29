@@ -366,7 +366,7 @@ def main():
                 page.wait_for_url("**/manual/new/?signal=*")
                 page.get_by_role("button", name="ذخیره پیش‌نویس و نمایش محاسبات").click()
                 page.wait_for_url("**/manual/*/")
-                page.get_by_role("button", name="تأیید و تثبیت Snapshot (بدون سفارش)").click()
+                page.get_by_role("button", name="تأیید اطلاعات (بدون سفارش)").click()
                 current_plan = TradePlan.objects.filter(owner=user).latest("pk")
                 current_plan.refresh_from_db()
                 if current_plan.status != "ready":
@@ -523,7 +523,7 @@ def main():
                 page.wait_for_url("**/manual/*/")
                 page.get_by_text("Quantity محاسبه‌شده").wait_for()
                 page.screenshot(path=str(artifacts / "manual-preview-desktop.png"), full_page=True)
-                page.get_by_role("button", name="تأیید و تثبیت Snapshot (بدون سفارش)").click()
+                page.get_by_role("button", name="تأیید اطلاعات (بدون سفارش)").click()
                 page.get_by_text("تأییدشده · فقط برای بررسی").wait_for()
                 page.get_by_role("button", name="ثبت درخواست اجرای Paper با تأیید من").click()
                 if "/paper/" not in page.url:

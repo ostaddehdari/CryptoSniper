@@ -993,16 +993,21 @@
     const terms=plan.snapshot || {};
     const account=selectedCapabilities?.account || {};
     const market=terms.entry_mode==="market";
+    const side=terms.order_side || (terms.direction==="short"?"sell":terms.direction==="long"?"buy":null);
+    const validSide=side==="buy" || side==="sell";
     const aligned=String(account.id)===String(plan.account_id) && String(state.market?.id)===String(plan.market_id);
-    const ready=aligned && (market ? selectedCapabilities?.live?.market_ready : selectedCapabilities?.live?.limit_ready);
+    const ready=validSide && aligned && (market ? selectedCapabilities?.live?.market_ready : selectedCapabilities?.live?.limit_ready);
     const blockers=(market ? selectedCapabilities?.live?.market_blockers : selectedCapabilities?.live?.blockers)||[];
     const targets=terms.targets || [];
     const rows=[
       ["حساب و صرافی", [aligned ? account.label : "#"+plan.account_id,terms.exchange].filter(Boolean).join(" · ")],
-      ["بازار",terms.market_symbol],["جهت","خرید Spot"],["نوع سفارش",market?"Market":"Limit"],
-      [market?"قیمت مرجع":"قیمت Limit",terms.entry_price],["مقدار",terms.quantity],
+      ["بازار",terms.market_symbol],["جهت",side==="sell"?"فروش دارایی موجود Spot":side==="buy"?"خرید Spot":"جهت نامعتبر"],["نوع سفارش",market?"Market":"Limit"],
+      [market?"قیمت مرجع":"قیمت Limit",terms.entry_price],["مقدار",terms.quantity ? terms.quantity+" "+(terms.base_asset||"") : null],
       ["ارزش سفارش",terms.notional ? terms.notional+" "+terms.quote_asset : null],
       ["کارمزد تخمینی",terms.fee_verified ? terms.estimated_entry_fee_amount+" "+terms.estimated_entry_fee_asset : "نرخ اجرای واقعی تأیید نشده"],
+      ["موجودی آزاد",terms.balance_free != null ? terms.balance_free+" "+terms.balance_asset : null],
+      ["مانده تخمینی قبل از رزروهای دیگر",terms.balance_remaining != null ? terms.balance_remaining+" "+terms.balance_asset : null],
+      ["لغزش قیمت",market?"بازه کنترل مرجع ۱٪؛ تضمین اجرا نیست":"Limit؛ قیمت مشخص"],
       ...[1,2,3,4].map((slot)=>["TP"+slot,targets[slot-1]?.price]),
       ["SL",terms.stop_loss]
     ];
@@ -1013,7 +1018,7 @@
       :"ارسال واقعی در دسترس نیست؛ هیچ سفارشی ثبت نشده است. "+blockers.map(x=>x.label).join(" ");
     const next=qs("[data-real-spot-continue]");
     next.hidden=!ready;
-    if(ready)next.href=appPath(`/manual/${plan.id}/`);else next.removeAttribute("href");
+    if(ready)next.href=appPath(`/manual/${plan.id}/live/`);else next.removeAttribute("href");
     reviewDialog.showModal();
   }
   let submitBusy=false, previousSubmission=null;

@@ -48,7 +48,7 @@ def schedule_open(owner, plan, due_at):
         .select_related("exchange_account__exchange", "market")
         .get(pk=plan.pk, owner=owner)
     )
-    if plan.approved_snapshot.get("entry_mode") != "limit":
+    if plan.side != TradePlan.Side.LONG or plan.approved_snapshot.get("entry_mode") != "limit":
         raise ValidationError("زمان‌بندی خودکار فقط برای Limit مجاز است.")
     entry_intent(plan)
     if ScheduledSpotAction.objects.filter(plan=plan, state="pending").exists():
@@ -134,6 +134,8 @@ def process_due_action(action_id):
             if action.plan_id:
                 if action.plan.owner_id != action.owner_id:
                     raise ValidationError("مالک برنامه با زمان‌بندی هم‌خوان نیست.")
+                if action.plan.side != TradePlan.Side.LONG:
+                    raise ValidationError("زمان‌بندی فروش از این مسیر مجاز نیست.")
                 intent = entry_intent(action.plan)
                 account = action.plan.exchange_account
             else:

@@ -125,7 +125,7 @@
             <small class="s24-muted">نرخ دستی به معنی تأیید API نیست و سفارش واقعی را فعال نمی‌کند. هیچ نرخ پیش‌فرضی استفاده نمی‌شود.</small>
           </details>
         </section>
-        <div class="s24-form-row"><label>جهت<select name="side"><option value="long">Long</option>{% if not request.real_spot_only %}<option value="short">Short</option>{% endif %}</select></label><label>مبلغ ورود<input name="capital" type="number" min="1" step="1" required></label></div>
+        <div class="s24-form-row"><label>جهت<select name="side"><option value="long">خرید Spot</option><option value="short">{% if request.real_spot_only %}فروش دارایی موجود Spot{% else %}فروش / Short{% endif %}</option></select></label><label>ارزش سفارش (Quote)<input name="capital" type="number" min="1" step="1" required></label></div>
         <label>روش ورود<select name="entry_mode"><option value="limit">Limit · قیمت مشخص</option><option value="market">Market · قیمت تازه برآوردی</option></select></label>
         <p class="s24-muted" data-entry-mode-note>Limit: ابتدا پیش‌نویس ساخته می‌شود؛ هیچ سفارش واقعی ارسال نمی‌شود.</p>
         <label>Entry<input name="entry_price" inputmode="decimal" dir="ltr" required></label>

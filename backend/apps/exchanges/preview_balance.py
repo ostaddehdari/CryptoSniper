@@ -1,4 +1,4 @@
-"""Read-only Spot quote balance refresh for owner-scoped trade previews."""
+"""Read-only Spot base or quote balance refresh for owner-scoped trade previews."""
 
 from datetime import timedelta
 
@@ -19,21 +19,26 @@ class BalanceUnavailable(ValidationError):
     pass
 
 
-def require_quote_balance(account, market, now=None):
+def require_spot_balance(account, market, now=None, *, side="buy"):
     now = now or timezone.now()
+    asset = market.base_asset if side == "sell" else market.quote_asset
     latest = (
         BalanceSnapshot.objects.filter(
-            exchange_account=account, asset=market.quote_asset, wallet_scope="spot"
+            exchange_account=account, asset=asset, wallet_scope="spot"
         )
         .order_by("-captured_at", "-pk")
         .first()
     )
     if not latest or not now - BALANCE_TTL <= latest.captured_at <= now + timedelta(seconds=5):
         raise BalanceUnavailable(
-            f"موجودی آزاد {market.quote_asset.symbol} تازه نیست؛ ابتدا حساب را همگام کنید.",
+            f"موجودی آزاد {asset.symbol} تازه نیست؛ ابتدا حساب را همگام کنید.",
             code="balance_stale",
         )
     return latest
+
+
+def require_quote_balance(account, market, now=None):
+    return require_spot_balance(account, market, now)
 
 
 def _readable_account(account):
@@ -56,20 +61,21 @@ def _can_refresh(account, market):
     )
 
 
-def ensure_preview_balance(account, market, *, force=False):
+def ensure_preview_balance(account, market, *, force=False, side="buy"):
     """One authenticated read, never an order or a change to execution permissions."""
+    asset = market.base_asset if side == "sell" else market.quote_asset
     if not force:
         try:
-            return require_quote_balance(account, market)
+            return require_spot_balance(account, market, side=side)
         except BalanceUnavailable:
             pass
     if not _can_refresh(account, market):
         raise BalanceUnavailable("حساب قابل همگام‌سازی نیست.", code="balance_scope")
-    key = f"preview-balance:{account.pk}:{market.quote_asset_id}"
+    key = f"preview-balance:{account.pk}:{asset.pk}"
     if not cache.add(key, 1, timeout=20):
         if not force:
             try:
-                return require_quote_balance(account, market)
+                return require_spot_balance(account, market, side=side)
             except BalanceUnavailable:
                 pass
         raise BalanceUnavailable(
@@ -91,7 +97,7 @@ def ensure_preview_balance(account, market, *, force=False):
         rows = [
             balance
             for balance in adapter.fetch_balance()
-            if balance.asset == market.quote_asset.symbol
+            if balance.asset == asset.symbol
         ]
     except (AdapterError, ImproperlyConfigured, ValidationError) as error:
         raise BalanceUnavailable(
@@ -100,8 +106,8 @@ def ensure_preview_balance(account, market, *, force=False):
         ) from error
     if len(rows) != 1:
         raise BalanceUnavailable(
-            f"صرافی موجودی آزاد {market.quote_asset.symbol} را در کیف پول Spot گزارش نکرد.",
-            code="balance_quote_unreported",
+            f"صرافی موجودی آزاد {asset.symbol} را در کیف پول Spot گزارش نکرد.",
+            code="balance_base_unreported" if side == "sell" else "balance_quote_unreported",
         )
     row = rows[0]
     observed_at = timezone.now()
@@ -120,7 +126,7 @@ def ensure_preview_balance(account, market, *, force=False):
         ):
             raise BalanceUnavailable("اتصال حساب تغییر کرده است.", code="balance_scope")
         try:
-            latest = require_quote_balance(locked, market)
+            latest = require_spot_balance(locked, market, side=side)
             if not force or latest.captured_at >= observed_at:
                 return latest
         except BalanceUnavailable:
@@ -128,7 +134,7 @@ def ensure_preview_balance(account, market, *, force=False):
         try:
             return BalanceSnapshot.objects.create(
                 exchange_account=locked,
-                asset=market.quote_asset,
+                asset=asset,
                 wallet_scope="spot",
                 free_balance=row.free,
                 locked_balance=row.locked,

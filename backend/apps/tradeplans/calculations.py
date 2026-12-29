@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from apps.exchanges.fees import require_fee
-from apps.exchanges.preview_balance import require_quote_balance
+from apps.exchanges.preview_balance import require_spot_balance
 
 from .fixed_loss_math import quantity_for_capital
 
@@ -50,7 +50,9 @@ def build_preview(data, now=None):
         raise ValidationError("حساب صرافی و بازار هم‌خوان نیستند.")
     if not market.active or account.status not in {"connected", "restricted"}:
         raise ValidationError("بازار یا اتصال صرافی فعال نیست.")
-    if not market.synced_at or market.synced_at < now - timedelta(minutes=15):
+    if not market.synced_at or not (
+        now - timedelta(minutes=15) <= market.synced_at <= now + timedelta(seconds=5)
+    ):
         raise ValidationError("اطلاعات بازار تازه نیست؛ پیش از تأیید دوباره همگام‌سازی کنید.")
     if account.permissions.get("can_read") is not True:
         raise ValidationError("دسترسی خواندن موجودی تأیید نشده است.")
@@ -60,8 +62,9 @@ def build_preview(data, now=None):
         raise ValidationError("روش ورود نامعتبر است.")
     if side not in {"long", "short"}:
         raise ValidationError("جهت معامله نامعتبر است.")
-    if market.market_type == "spot" and side != "long":
-        raise ValidationError("Spot فقط Long است.")
+    spot_sell = market.market_type == "spot" and side == "short"
+    if spot_sell and account.environment != "live":
+        raise ValidationError("فروش دارایی Spot فقط در حساب واقعی مجاز است.")
     if market.market_type == "margin" and not account.permissions.get("can_trade_margin"):
         raise ValidationError("مجوز Margin تأیید نشده است.")
     entry, sl = data["entry_price"], data["stop_loss"]
@@ -108,7 +111,12 @@ def build_preview(data, now=None):
     live_market = entry_mode == "market" and account.environment == "live"
     reserve_factor = Decimal("1.01") if live_market else Decimal("1")
     quantity = quantity_for_capital(
-        capital, entry, fee_rate, leverage, market.amount_step, reserve_factor
+        capital,
+        entry,
+        ZERO if spot_sell else fee_rate,
+        leverage,
+        market.amount_step,
+        Decimal("1") if spot_sell else reserve_factor,
     )
     if quantity <= ZERO or (market.min_amount and quantity < market.min_amount):
         raise ValidationError("سرمایه با حداقل حجم سفارش یا Lot Step سازگار نیست.")
@@ -120,24 +128,28 @@ def build_preview(data, now=None):
     entry_fee = notional * fee_rate
     exit_fee = notional * fee_rate  # indicative: actual exit price/fee will differ
     output_fee = (
-        live_market and market.market_type == "spot" and account.exchange.adapter_code == "nobitex"
+        live_market
+        and not spot_sell
+        and market.market_type == "spot"
+        and account.exchange.adapter_code == "nobitex"
     )
     required_cash = (notional / leverage + (ZERO if output_fee else entry_fee)) * reserve_factor
     estimated_base_fee = quantity * fee_rate if output_fee else None
     provider_amount = provider_amount_asset = None
     if entry_mode == "market" and market.market_type == "spot":
-        if account.exchange.adapter_code == "bitunix":
+        if account.exchange.adapter_code == "bitunix" and not spot_sell:
             provider_amount, provider_amount_asset = text(notional), market.quote_asset.symbol
         elif account.exchange.adapter_code == "nobitex":
             provider_amount, provider_amount_asset = text(quantity), market.base_asset.symbol
-    if required_cash > capital:
+    if not spot_sell and required_cash > capital:
         raise ValidationError("سرمایه اختصاص‌یافته برای کارمزد و حجم کافی نیست.")
-    latest = require_quote_balance(account, market, now)
-    if latest.free_balance < required_cash:
-        unit = market.quote_asset.symbol
+    latest = require_spot_balance(account, market, now, side="sell" if spot_sell else "buy")
+    required = quantity if spot_sell else required_cash
+    unit = market.base_asset.symbol if spot_sell else market.quote_asset.symbol
+    if latest.free_balance < required:
         raise ValidationError(
             f"موجودی آزاد {unit}: {text(latest.free_balance)}؛ مبلغ لازم (با حاشیه): "
-            f"{text(required_cash)} {unit}. موجودی کافی نیست.",
+            f"{text(required)} {unit}. موجودی کافی نیست.",
             code="balance_insufficient",
         )
     # Preserve existing allocations; optional fourth target gets the final 70%.
@@ -173,6 +185,13 @@ def build_preview(data, now=None):
         "exchange": market.exchange.code,
         "account_id": account.pk,
         "direction": side,
+        "order_side": "sell" if side == "short" else "buy",
+        "base_asset": market.base_asset.symbol,
+        "balance_asset": unit,
+        "balance_free": text(latest.free_balance),
+        "balance_required": text(required),
+        "balance_remaining": text(latest.free_balance - required),
+        "slippage_band_percent": "1" if live_market else "0",
         "source": "manual",
         "entry_price": text(entry),
         "entry_mode": entry_mode,
@@ -192,12 +211,14 @@ def build_preview(data, now=None):
         "provider_market_amount": provider_amount,
         "provider_market_amount_asset": provider_amount_asset,
         "quote_reserve_factor": text(reserve_factor),
-        "conservative_execution_reserve": text((notional / leverage + entry_fee) * reserve_factor),
-        "quote_locked_balance": text(latest.locked_balance),
-        "quote_total_balance": text(latest.total_balance),
+        "conservative_execution_reserve": (
+            None if spot_sell else text((notional / leverage + entry_fee) * reserve_factor)
+        ),
+        "quote_locked_balance": None if spot_sell else text(latest.locked_balance),
+        "quote_total_balance": None if spot_sell else text(latest.total_balance),
         "indicative_exit_fee_at_entry": text(exit_fee),
-        "estimated_collateral_and_entry_fee": text(required_cash),
-        "quote_free_balance": text(latest.free_balance),
+        "estimated_collateral_and_entry_fee": None if spot_sell else text(required_cash),
+        "quote_free_balance": None if spot_sell else text(latest.free_balance),
         "quote_asset": market.quote_asset.symbol,
         "fees_are_estimates": True,
         **fee.payload(),

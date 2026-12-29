@@ -1,7 +1,7 @@
 {% extends 'shell.html' %}{% load money_display %}{% load tz %}{% block title %}پیش‌نمایش برنامه | CryptoSniper{% endblock %}{% block content %}
 <section class="s24-page">
   <div class="s24-section-head">
-    <div><h1>برنامه {{ plan.market.symbol }}</h1><p>{{ plan.exchange_account.label }} · {{ plan.get_side_display }} · {{ plan.get_status_display }}</p></div>
+    <div><h1>برنامه {{ plan.market.symbol }}</h1><p>{{ plan.exchange_account.label }} · {% if plan.market.market_type == "spot" and plan.side == "short" %}فروش دارایی موجود Spot{% else %}{{ plan.get_side_display }}{% endif %} · {{ plan.get_status_display }}</p></div>
     <a class="s24-button" href="{% url 'manual-list' %}">همه برنامه‌ها</a>
   </div>
   {% if messages %}{% for message in messages %}<div class="s24-panel s24-notice" role="status">{{ message }}</div>{% endfor %}{% endif %}
@@ -18,7 +18,7 @@
         <div class="s24-fact"><span>اهرم</span><strong>{{ snapshot.leverage }}x</strong></div>
         <div class="s24-fact"><span>کارمزد ورودی تخمینی</span><strong>{% if snapshot.estimated_entry_fee_asset %}{{ snapshot.estimated_entry_fee_amount|money_display:snapshot.estimated_entry_fee_asset }} {{ snapshot.estimated_entry_fee_asset }}{% else %}{{ snapshot.estimated_entry_fee|money_display:snapshot.quote_asset }}{% endif %}</strong></div>
         {% if snapshot.fee_source == "owner_observed" %}<p class="s24-notice">نرخ کارمزد را مالک حساب از داشبورد صرافی وارد کرده؛ فقط برای پیش‌نمایش است، نه سفارش واقعی.</p>{% elif snapshot.fee_source == "bitunix_paid_history" %}<p class="s24-notice">نرخ از کارمزد پرداخت‌شده قبلی همین بازار محاسبه شده؛ نرخ فعلی حساب و مجوز اجرای واقعی نیست.</p>{% elif snapshot.fee_verified %}<p class="s24-muted">نرخ کارمزد اختصاصی از API حساب دریافت شده است.</p>{% endif %}
-        <div class="s24-fact"><span>مبلغ موردنیاز ارز پرداخت (با حاشیه)</span><strong>{{ snapshot.estimated_collateral_and_entry_fee|money_display:snapshot.quote_asset }}</strong></div>
+        <div class="s24-fact"><span>موجودی لازم (برآورد)</span><strong>{{ snapshot.balance_required|default:snapshot.estimated_collateral_and_entry_fee }} {{ snapshot.balance_asset|default:snapshot.quote_asset }}</strong></div>
       </div>
     </article>
     <article class="s24-panel">
@@ -43,15 +43,15 @@
     <div class="s24-actions">{% if plan.status == 'draft' %}<a class="s24-button" href="{% url 'manual-edit' plan.pk %}">ویرایش طرح</a><form method="post" action="{% url 'manual-confirm' plan.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ plan.revision }}"><button class="s24-button primary" type="submit">تأیید اطلاعات (بدون سفارش)</button></form>{% else %}<span class="s24-status">تأییدشده · فقط برای بررسی</span>{% endif %}</div>
   </div>
 
-  {% if plan.status == 'ready' %}
-  {% if plan.market.market_type == 'spot' and plan.side == 'long' %}
+  {% if plan.market.market_type == 'spot' and plan.exchange_account.environment == 'live' %}
   <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><h2>ورود واقعی Spot</h2><span class="s24-status">{{ snapshot.entry_mode|upper }}</span></div>
     <p class="s24-muted">قیمت، حجم و کارمزد با موجودی و مجوز حساب دوباره بررسی می‌شوند. SL و TP برنامه در این مرحله اجرا نمی‌شوند.</p>
     <a class="s24-button" href="{% url 'manual-live-preview' plan.pk %}">بررسی سفارش واقعی</a>
-    {% if snapshot.entry_mode == "limit" %}<details><summary>زمان‌بندی ورود واقعی Limit</summary><p class="s24-muted">زمان را در منطقهٔ زمانی حساب ({{ request.user.timezone }}) وارد کنید؛ از یک دقیقه تا هفت روز آینده. اگر بررسی‌های همان لحظه رد شوند یا اجرای صف بیش از ۴۵ ثانیه دیر شود، سفارش ارسال نمی‌شود. SL و TP خودکار نیستند.</p><form method="post" action="{% url 'manual-live-schedule' plan.pk %}">{% csrf_token %}<input type="hidden" name="return_to" value="{% url 'manual-preview' plan.pk %}"><label>تاریخ و ساعت محلی <input class="input" name="due_at" type="datetime-local" required></label><button class="s24-button" type="submit">تأیید و ثبت زمان‌بندی ورود</button></form></details>{% endif %}
+    {% if plan.status == "ready" and plan.side == "long" and snapshot.entry_mode == "limit" %}<details><summary>زمان‌بندی ورود واقعی Limit</summary><p class="s24-muted">زمان را در منطقهٔ زمانی حساب ({{ request.user.timezone }}) وارد کنید؛ از یک دقیقه تا هفت روز آینده. اگر بررسی‌های همان لحظه رد شوند یا اجرای صف بیش از ۴۵ ثانیه دیر شود، سفارش ارسال نمی‌شود. SL و TP خودکار نیستند.</p><form method="post" action="{% url 'manual-live-schedule' plan.pk %}">{% csrf_token %}<input type="hidden" name="return_to" value="{% url 'manual-preview' plan.pk %}"><label>تاریخ و ساعت محلی <input class="input" name="due_at" type="datetime-local" required></label><button class="s24-button" type="submit">تأیید و ثبت زمان‌بندی ورود</button></form></details>{% endif %}
   </div>
   {% endif %}
+  {% if plan.status == 'ready' %}
   {% timezone request.user.timezone %}{% if scheduled_actions %}<div class="s24-panel s24-list-panel"><div class="s24-panel-head"><strong>زمان‌بندی‌های این برنامه</strong></div>{% for action in scheduled_actions %}<div class="s24-fact"><span>#{{ action.pk }} · {{ action.get_state_display }}</span><strong>{{ action.due_at|date:'Y/m/d H:i:s' }}</strong>{% if action.order_id %}<small>سفارش #{{ action.order_id }} · وضعیت آن را در حساب صرافی ببینید.</small>{% endif %}{% if action.state == 'pending' %}<form method="post" action="{% url 'manual-schedule-cancel' action.pk %}">{% csrf_token %}<input type="hidden" name="return_to" value="{% url 'manual-preview' plan.pk %}"><button class="s24-button ghost" type="submit">لغو زمان‌بندی</button></form>{% endif %}</div>{% endfor %}</div>{% endif %}{% endtimezone %}
   {% if not request.real_spot_only %}<div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><h2>اجرای آزمایشی Paper</h2><span class="s24-status">PAPER ONLY</span></div>

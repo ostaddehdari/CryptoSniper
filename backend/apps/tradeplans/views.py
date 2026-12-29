@@ -4,7 +4,7 @@ import uuid
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 DRAFT_STORAGE_ERROR = "ثبت طرح معامله در پایگاه داده ممکن نشد؛ دوباره تلاش کنید."
 
 
-def _retry_preview(operation, account, market):
+def _retry_preview(operation, account, market, *, direction="long"):
     # Each read is attempted at most once, outside the failed atomic draft write.
     attempted = set()
     while True:
@@ -47,16 +47,22 @@ def _retry_preview(operation, account, market):
             if isinstance(error, FeeUnavailable):
                 ensure_preview_fee(account, market)
             else:
-                ensure_preview_balance(account, market)
+                side = "sell" if direction == "short" and market.market_type == "spot" else "buy"
+                ensure_preview_balance(account, market, side=side)
 
 
 def _create_with_fee_refresh(owner, data):
-    return _retry_preview(lambda: create_draft(owner, data), data["account"], data["market"])
+    return _retry_preview(
+        lambda: create_draft(owner, data), data["account"], data["market"], direction=data["side"]
+    )
 
 
 def _edit_with_fee_refresh(plan, data, revision):
     return _retry_preview(
-        lambda: update_draft(plan, data, revision), data["account"], data["market"]
+        lambda: update_draft(plan, data, revision),
+        data["account"],
+        data["market"],
+        direction=data["side"],
     )
 
 
@@ -65,6 +71,7 @@ def _approve_with_refresh(plan, revision):
         lambda: approve_plan(plan.owner, plan.pk, revision),
         plan.exchange_account,
         plan.market,
+        direction=plan.side,
     )
 
 
@@ -266,7 +273,7 @@ def confirm_plan(request, pk):
 def preview_live_entry(request, pk):
     plan = owned(request.user, pk)
     try:
-        intent = entry_intent(plan)
+        intent = entry_intent(plan, allow_draft=True)
         token = signed_intent(plan, intent)
         error = None
     except (ValidationError, ValueError, KeyError) as exc:
@@ -285,9 +292,16 @@ def preview_live_entry(request, pk):
 def submit_live_entry(request, pk):
     plan = owned(request.user, pk)
     try:
-        intent = entry_intent(plan)
-        verify_intent(plan, request.POST.get("preview_token", ""), intent)
-        order, created = queue_live_spot_order(request.user, plan.exchange_account, intent)
+        token = request.POST.get("preview_token", "")
+        with transaction.atomic():
+            plan = TradePlan.objects.select_for_update().get(pk=plan.pk, owner=request.user)
+            intent = entry_intent(plan, allow_draft=True)
+            verify_intent(plan, token, intent)
+            if plan.status == TradePlan.Status.DRAFT:
+                plan = approve_plan(request.user, plan.pk, plan.revision)
+            intent = entry_intent(plan)
+            verify_intent(plan, token, intent)
+            order, created = queue_live_spot_order(request.user, plan.exchange_account, intent)
         if created:
             record_audit(
                 "manual.live_entry_queued",
@@ -297,7 +311,9 @@ def submit_live_entry(request, pk):
             )
             try:
                 live_spot_order.apply_async(args=[order.pk], queue="orders")
-                messages.success(request, "سفارش خرید با شناسهٔ یکتا در صف ثبت شد.")
+                messages.success(
+                    request, "سفارش با شناسهٔ یکتا در صف ثبت شد؛ رسید صرافی هنوز قطعی نیست."
+                )
             except OperationalError:
                 messages.warning(
                     request, "سفارش ذخیره شد؛ Dispatcher پس از بازیابی صف آن را می‌فرستد."

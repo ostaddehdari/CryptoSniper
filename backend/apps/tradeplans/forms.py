@@ -22,7 +22,8 @@ class ManualTradeForm(forms.Form):
         required=False,
     )
     side = forms.ChoiceField(
-        label="جهت معامله", choices=[("long", "Long / خرید"), ("short", "Short / فروش")]
+        label="جهت معامله",
+        choices=[("long", "خرید"), ("short", "فروش دارایی موجود (Spot) / Short (Margin)")],
     )
     entry_price = forms.DecimalField(
         label="قیمت ورود", max_digits=32, decimal_places=16, min_value=0.0000000000000001
@@ -43,7 +44,7 @@ class ManualTradeForm(forms.Form):
         label="حد ضرر (SL)", max_digits=32, decimal_places=16, min_value=0.0000000000000001
     )
     capital = forms.IntegerField(
-        label="مبلغ سرمایه (به ارز Quote)",
+        label="ارزش سفارش به ارز Quote (در فروش، مبنای محاسبه حجم)",
         min_value=1,
         widget=forms.NumberInput(attrs={"step": "1", "min": "1", "inputmode": "numeric"}),
     )
@@ -121,8 +122,12 @@ class ManualTradeForm(forms.Form):
                 self.add_error("market", "بازار باید متعلق به همان حساب صرافی باشد.")
             if market.market_type == "margin" and not account.permissions.get("can_trade_margin"):
                 self.add_error("market", "مجوز Margin این حساب تأیید نشده است.")
-            if market.market_type == "spot" and data.get("side") != "long":
-                self.add_error("side", "Spot فقط خرید Long را پشتیبانی می‌کند.")
+            if (
+                market.market_type == "spot"
+                and data.get("side") != "long"
+                and account.environment != "live"
+            ):
+                self.add_error("side", "فروش دارایی Spot فقط در حساب واقعی مجاز است.")
         origin = data.get("origin_signal")
         if origin:
             if origin.status != Signal.Status.APPROVED:

@@ -23,9 +23,7 @@ def require_spot_balance(account, market, now=None, *, side="buy"):
     now = now or timezone.now()
     asset = market.base_asset if side == "sell" else market.quote_asset
     latest = (
-        BalanceSnapshot.objects.filter(
-            exchange_account=account, asset=asset, wallet_scope="spot"
-        )
+        BalanceSnapshot.objects.filter(exchange_account=account, asset=asset, wallet_scope="spot")
         .order_by("-captured_at", "-pk")
         .first()
     )
@@ -94,11 +92,7 @@ def ensure_preview_balance(account, market, *, force=False, side="buy"):
             credentials=_credentials_for(current),
             environment=current.environment,
         )
-        rows = [
-            balance
-            for balance in adapter.fetch_balance()
-            if balance.asset == asset.symbol
-        ]
+        rows = [balance for balance in adapter.fetch_balance() if balance.asset == asset.symbol]
     except (AdapterError, ImproperlyConfigured, ValidationError) as error:
         raise BalanceUnavailable(
             "صرافی پاسخ معتبر برای موجودی حساب نداد؛ دوباره همگام کنید.",

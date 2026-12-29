@@ -52,8 +52,7 @@ def entry_intent(plan, *, allow_draft=False):
         raise ValidationError("قواعد بازار تازه نیست؛ ابتدا حساب را همگام کنید.")
     fee = require_fee(account, market, for_execution=True)
     if account.exchange.adapter_code in SCOPED_PROVIDERS and (
-        terms.get("fee_source") != fee.source
-        or terms.get("taker_fee") != str(fee.taker_fee)
+        terms.get("fee_source") != fee.source or terms.get("taker_fee") != str(fee.taker_fee)
     ):
         raise ValidationError("کارمزد تأییدشده تغییر کرده است؛ برنامه تازه بسازید.")
     require_approved_live_spot_provider(account)

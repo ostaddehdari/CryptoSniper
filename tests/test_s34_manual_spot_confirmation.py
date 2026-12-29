@@ -36,9 +36,9 @@ def _data(account, market, side, kind="limit"):
 def test_sale_uses_base_balance_and_never_creates_order(django_user_model):
     owner = django_user_model.objects.create_user(username="sale-preview")
     account, market = _live_account(owner)
-    BalanceSnapshot.objects.filter(
-        exchange_account=account, asset=market.quote_asset
-    ).update(free_balance=0, total_balance=0)
+    BalanceSnapshot.objects.filter(exchange_account=account, asset=market.quote_asset).update(
+        free_balance=0, total_balance=0
+    )
     form = ManualTradeForm(owner, _data(account, market, "short"))
     assert form.is_valid(), form.errors
     plan, _ = create_draft(owner, form.cleaned_data)
@@ -48,9 +48,9 @@ def test_sale_uses_base_balance_and_never_creates_order(django_user_model):
     assert D(terms["balance_required"]) == D(terms["quantity"]) == D("0.0015")
     assert D(terms["balance_remaining"]) == D("0.9985")
     assert not LiveSpotOrder.objects.exists()
-    BalanceSnapshot.objects.filter(
-        exchange_account=account, asset=market.base_asset
-    ).update(free_balance=D("0.0001"), total_balance=D("0.0001"))
+    BalanceSnapshot.objects.filter(exchange_account=account, asset=market.base_asset).update(
+        free_balance=D("0.0001"), total_balance=D("0.0001")
+    )
     next_form = ManualTradeForm(owner, _data(account, market, "short"))
     assert next_form.is_valid(), next_form.errors
     with pytest.raises(ValidationError, match="BTC"):
@@ -122,9 +122,7 @@ def test_single_confirmation_binds_direction_and_queues_once(
 
 
 @pytest.mark.django_db
-def test_sale_signature_rejects_changed_balance_and_expired_market(
-    django_user_model, monkeypatch
-):
+def test_sale_signature_rejects_changed_balance_and_expired_market(django_user_model, monkeypatch):
     owner = django_user_model.objects.create_user(username="sale-stale")
     account, market = _live_account(owner)
     monkeypatch.setattr(
@@ -137,9 +135,9 @@ def test_sale_signature_rejects_changed_balance_and_expired_market(
     token = signed_intent(plan, intent)
     with pytest.raises(ValidationError):
         verify_intent(plan, token, {**intent, "side": "buy"})
-    BalanceSnapshot.objects.filter(
-        exchange_account=account, asset=market.base_asset
-    ).update(free_balance=D("0.8"), total_balance=D("0.8"))
+    BalanceSnapshot.objects.filter(exchange_account=account, asset=market.base_asset).update(
+        free_balance=D("0.8"), total_balance=D("0.8")
+    )
     with pytest.raises(ValidationError):
         verify_intent(plan, token, entry_intent(plan, allow_draft=True))
     market.synced_at = timezone.now() - timedelta(minutes=16)

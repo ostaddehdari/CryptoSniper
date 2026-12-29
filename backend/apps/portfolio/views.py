@@ -1,6 +1,7 @@
 from decimal import Decimal
 from time import perf_counter
 
+from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db import DatabaseError
 from django.http import JsonResponse
@@ -12,6 +13,7 @@ from redis.exceptions import RedisError
 
 from apps.accounts.security import session_api_required
 from apps.alerts.models import Notification, PriceAlert
+from apps.core.public_scope import real_accounts
 from apps.exchanges.models import ExchangeMarket, LiveSpotOrder, UserExchangeAccount
 from apps.marketdata.feeds import get_quote
 from apps.operations.models import ExternalObservation, ExternalTradePolicy
@@ -26,7 +28,7 @@ from .metrics import summarize, trade_queryset
 def dashboard_context(user, params):
     start = perf_counter()
     all_accounts = list(
-        UserExchangeAccount.objects.filter(owner=user)
+        real_accounts(UserExchangeAccount.objects.filter(owner=user))
         .select_related("exchange", "accountcontrol")
         .order_by("pk")
     )
@@ -34,13 +36,15 @@ def dashboard_context(user, params):
     accounts = [a for a in all_accounts if a.environment != UserExchangeAccount.Environment.SANDBOX]
     if selected:
         account = get_object_or_404(
-            UserExchangeAccount, pk=selected if selected.isdigit() else 0, owner=user
+            real_accounts(UserExchangeAccount.objects.filter(owner=user)),
+            pk=selected if selected.isdigit() else 0,
         )
         accounts = [a for a in all_accounts if a.pk == account.pk]
     summary = summarize(
         user,
         trade_queryset(user)
         .filter(account_id__in=[a.pk for a in accounts])
+        .exclude(mode="paper" if settings.REAL_SPOT_ONLY else "")
         .order_by("-created_at"),
     )
     balances, cache_ok = balances_for(accounts, user.base_currency)
@@ -176,7 +180,7 @@ def dashboard(request):
         "core/dashboard.html",
         {
             "nav": "dashboard",
-            "accounts": UserExchangeAccount.objects.filter(owner=request.user),
+            "accounts": real_accounts(UserExchangeAccount.objects.filter(owner=request.user)),
             "selected_account": request.GET.get("account", ""),
         },
     )

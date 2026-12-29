@@ -132,7 +132,7 @@
     const dot=p=>pos(p).map(x=>x.toFixed(2));
     const [x,y]=dot(last);
     const color=last.price>=first.price?"s32-up":"s32-down";
-    const targetDots=markers.map(m=>{const [cx,cy]=dot(m);return '<circle cx="'+cx+'" cy="'+cy+'" r="3" fill="currentColor"><title>Paper TP'+esc(m.slot)+' · اجرای ثبت‌شده</title></circle>';}).join("");
+    const targetDots=markers.map(m=>{const [cx,cy]=dot(m);return '<circle cx="'+cx+'" cy="'+cy+'" r="3" fill="currentColor"><title>TP'+esc(m.slot)+' · اجرای ثبت‌شده</title></circle>';}).join("");
     return '<svg viewBox="0 0 160 46" role="img" aria-label="تاریخچه واقعی '+esc(history.interval)+' از ورود" class="s32-sparkline '+color+'"><polyline points="'+line+'" fill="none" stroke="currentColor" stroke-width="1.8"/>'+targetDots+
       (history.fresh_last?'<circle cx="'+x+'" cy="'+y+'" r="2.8" fill="currentColor"><title>آخرین قیمت تازه</title></circle>':'')+'</svg><small class="s24-muted">'+(history.truncated?"بخش آغازین تاریخچه؛ محدود به ۳۰۰ کندل":history.fresh_last?"قیمت تازه · داده بازار":"تاریخچه بازار؛ قیمت تازه موجود نیست")+'</small>';
   }
@@ -228,6 +228,7 @@
     qs("[data-overview-capital-time]").textContent = known && live.as_of ?
       "قدیمی‌ترین زمان داده معتبر: " + faDate(live.as_of) : "زمان داده معتبر: —";
     const paper = qs("[data-overview-paper-capital]");
+    if (!paper) return;
     paper.hidden = failed || !capital?.paper;
     paper.textContent = paper.hidden ? "" : "دارایی Paper (جدا از واقعی): " +
       (capital.paper.known_rows ? money(capital.paper.known_total,"USDT") + " USDT" : "—") +
@@ -756,7 +757,7 @@
     if(isMarket)note.textContent=paper
       ? "Market: اجرای شبیه‌ساز Paper پس از تأیید طرح و کنترل قیمت؛ بدون ارسال سفارش واقعی."
       : live?.market_ready
-        ? "Market: پس از تأیید جداگانه، سفارش واقعی ارسال می‌شود؛ قیمت اجرا تضمین‌شده نیست."
+        ? "Market: قیمت اجرا تضمین‌شده نیست. بررسی نهایی و پذیرش واقعی حساب لازم است."
         : `Market واقعی در دسترس نیست؛ قیمت فقط برآورد است. ${reason}`;
     else note.textContent=live?.limit_ready
       ? "Limit: بعد از ساخت و تأیید طرح، مسیر بررسی سفارش واقعی در دسترس است."
@@ -986,6 +987,34 @@
     }
   }
 
+  const reviewDialog=qs("[data-real-spot-review]");
+  qs("[data-real-spot-cancel]")?.addEventListener("click",()=>reviewDialog?.close());
+  function showRealSpotReview(plan) {
+    const terms=plan.snapshot || {};
+    const account=selectedCapabilities?.account || {};
+    const market=terms.entry_mode==="market";
+    const ready=market ? selectedCapabilities?.live?.market_ready : selectedCapabilities?.live?.limit_ready;
+    const blockers=(market ? selectedCapabilities?.live?.market_blockers : selectedCapabilities?.live?.blockers)||[];
+    const targets=terms.targets || [];
+    const rows=[
+      ["حساب و صرافی", [account.label,account.exchange].filter(Boolean).join(" · ")],
+      ["بازار",state.market?.symbol],["جهت","خرید Spot"],["نوع سفارش",market?"Market":"Limit"],
+      [market?"قیمت مرجع":"قیمت Limit",terms.entry_price],["مقدار",terms.quantity],
+      ["ارزش سفارش",terms.notional ? terms.notional+" "+terms.quote_asset : null],
+      ["کارمزد تخمینی",terms.fee_verified ? terms.estimated_entry_fee : "نرخ اجرای واقعی تأیید نشده"],
+      ...[1,2,3,4].map((slot)=>["TP"+slot,targets[slot-1]?.price]),
+      ["SL",terms.stop_loss]
+    ];
+    qs("[data-real-spot-review-details]").innerHTML='<div class="s24-detail-facts">'+rows.map(([key,val])=>
+      '<div class="s24-fact"><span>'+esc(key)+'</span><strong dir="auto">'+esc(val||"—")+'</strong></div>').join("")+'</div>';
+    qs("[data-real-spot-review-notice]").textContent=ready
+      ?"هنوز هیچ سفارشی ارسال نشده است. برای تأیید نهایی و کنترل دوباره ادامه دهید؛ TP/SL خودکار تضمین نشده‌اند."
+      :"ارسال واقعی در دسترس نیست؛ هیچ سفارشی ثبت نشده است. "+blockers.map(x=>x.label).join(" ");
+    const next=qs("[data-real-spot-continue]");
+    next.hidden=!ready;
+    if(ready)next.href=appPath(`/manual/${plan.id}/`);else next.removeAttribute("href");
+    reviewDialog.showModal();
+  }
   let submitBusy=false, previousSubmission=null;
   async function submitTrade(event) {
     event.preventDefault();
@@ -1034,8 +1063,8 @@
         }
       }
       const payload = await api(appPath("/api/v1/manual/plans/"), {method:"POST", body:JSON.stringify(body)});
-      status.innerHTML = `برنامه #${payload.plan.id} ساخته شد. <a href="${appPath(`/manual/${payload.plan.id}/`)}">مشاهده و تأیید</a>`;
-      toast("برنامه معامله ساخته شد.");
+      if(reviewDialog){status.textContent="اطلاعات بررسی شد؛ سفارش ارسال نشده است.";showRealSpotReview(payload.plan);}
+      else {status.innerHTML = `برنامه #${payload.plan.id} ساخته شد. <a href="${appPath(`/manual/${payload.plan.id}/`)}">مشاهده و تأیید</a>`;toast("برنامه معامله ساخته شد.");}
     } catch (error) {
       status.textContent = error.message;
       toast(error.message, true);

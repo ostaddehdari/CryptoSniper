@@ -225,7 +225,7 @@ def api_quotes(request):
         return JsonResponse({"error": "invalid_market_ids"}, status=400)
     rows = _state(markets)
     payload = {"markets": rows, "display_only": True, "as_of": timezone.now().isoformat()}
-    if request.GET.get("paper_pnl") == "1":
+    if not settings.REAL_SPOT_ONLY and request.GET.get("paper_pnl") == "1":
         from apps.trading.models import Trade
 
         marks = {row["market_id"]: row["quote"] for row in rows}

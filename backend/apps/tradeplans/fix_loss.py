@@ -13,6 +13,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
 from apps.accounts.security import session_api_required
+from apps.core.public_scope import real_accounts
 from apps.exchanges.fees import require_fee
 from apps.exchanges.models import (
     BalanceSnapshot,
@@ -98,7 +99,7 @@ def api_fix_loss(request):
         return JsonResponse({"errors": form.errors.get_json_data()}, status=422)
     data = form.cleaned_data
     account = (
-        UserExchangeAccount.objects.for_user(request.user)
+        real_accounts(UserExchangeAccount.objects.for_user(request.user))
         .filter(
             pk=data["account"], status__in=("connected", "restricted"), permissions__can_read=True
         )

@@ -4,6 +4,7 @@ from datetime import timedelta
 from django import forms
 from django.utils import timezone
 
+from apps.core.public_scope import real_accounts, spot_markets
 from apps.exchanges.models import ExchangeMarket, UserExchangeAccount
 from apps.signals.models import Signal
 
@@ -77,12 +78,14 @@ class ManualTradeForm(forms.Form):
             owner=owner, status=Signal.Status.APPROVED
         )
         self.fields["account"].queryset = (
-            UserExchangeAccount.objects.for_user(owner)
+            real_accounts(UserExchangeAccount.objects.for_user(owner))
             .filter(status__in=("connected", "restricted"), permissions__can_read=True)
             .select_related("exchange")
         )
-        self.fields["market"].queryset = ExchangeMarket.objects.filter(
-            exchange_id__in=self.fields["account"].queryset.values("exchange_id"), active=True
+        self.fields["market"].queryset = spot_markets(
+            ExchangeMarket.objects.filter(
+                exchange_id__in=self.fields["account"].queryset.values("exchange_id"), active=True
+            )
         ).select_related("exchange")
         for key, field in self.fields.items():
             if key not in {"client_token", "origin_signal"}:

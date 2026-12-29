@@ -41,6 +41,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "apps.core.rate_limits.RequestLimitMiddleware",
     "apps.accounts.middleware.SessionTrackingMiddleware",
+    "apps.core.public_scope.RealSpotPublicMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -111,6 +112,7 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 TRADING_MODE = "paper"
+REAL_SPOT_ONLY = False
 # A second, explicit switch protects direct Spot writes. It never enables
 # futures/margin and account permission checks still fail closed.
 LIVE_TRADING_ENABLED = env.bool("LIVE_TRADING_ENABLED", default=False)

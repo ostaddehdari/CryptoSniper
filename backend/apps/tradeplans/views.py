@@ -14,6 +14,7 @@ from kombu.exceptions import OperationalError
 from apps.accounts.audit import record_audit
 from apps.accounts.models import TradingPreferences
 from apps.accounts.security import session_api_required, step_up_required
+from apps.core.public_scope import real_accounts, spot_markets
 from apps.exchanges.fees import FeeUnavailable, ensure_preview_fee
 from apps.exchanges.live_orders import queue_live_spot_order
 from apps.exchanges.models import UserExchangeAccount
@@ -69,7 +70,13 @@ def _approve_with_refresh(plan, revision):
 
 def owned(user, pk):
     return get_object_or_404(
-        TradePlan.objects.select_related("market", "market__exchange", "exchange_account"),
+        spot_markets(
+            real_accounts(
+                TradePlan.objects.select_related("market", "market__exchange", "exchange_account"),
+                "exchange_account__",
+            ),
+            "market__",
+        ),
         owner=user,
         pk=pk,
     )
@@ -79,9 +86,10 @@ def owned(user, pk):
 @never_cache
 @require_GET
 def list_plans(request):
-    plans = TradePlan.objects.filter(owner=request.user).select_related(
-        "market", "exchange_account"
-    )[:100]
+    plans = spot_markets(
+        real_accounts(TradePlan.objects.filter(owner=request.user), "exchange_account__"),
+        "market__",
+    ).select_related("market", "exchange_account")[:100]
     return render(request, "tradeplans/list.html", {"plans": plans, "nav": "manual"})
 
 
@@ -121,7 +129,7 @@ def new_plan(request):
         )
         if selected:
             account = (
-                UserExchangeAccount.objects.for_user(request.user)
+                real_accounts(UserExchangeAccount.objects.for_user(request.user))
                 .filter(
                     exchange=selected.exchange,
                     status__in=("connected", "restricted"),
@@ -246,7 +254,7 @@ def confirm_plan(request, pk):
     try:
         revision = int(request.POST.get("revision", "0"))
         _approve_with_refresh(plan, revision)
-        messages.success(request, "برنامه تأیید و Snapshot ثابت ثبت شد؛ هیچ سفارشی ارسال نشد.")
+        messages.success(request, "اطلاعات برنامه تأیید شد؛ هنوز سفارشی ارسال نشده است.")
     except (ValueError, ValidationError) as error:
         messages.error(request, str(error))
     return redirect("manual-preview", pk=pk)

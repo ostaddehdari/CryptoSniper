@@ -3,6 +3,7 @@
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
+from django.conf import settings
 from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -10,6 +11,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
 from apps.accounts.security import session_api_required
+from apps.core.public_scope import real_accounts, spot_markets
 from apps.exchanges.models import ExchangeMarket, LiveSpotOrder, UserExchangeAccount
 from apps.marketdata.feeds import get_quote
 from apps.marketdata.models import HistoricalCandle
@@ -134,21 +136,30 @@ def _cards(owner, account_id=None):
         .order_by("-updated_at")[:LIMIT]
     )
     live = (
-        LiveSpotOrder.objects.filter(
-            owner=owner,
-            archived_at__isnull=True,
-            **account_filter,
-            state__in=("pending", "submitting", "open", "partial", "uncertain"),
+        spot_markets(
+            real_accounts(
+                LiveSpotOrder.objects.filter(
+                    owner=owner,
+                    archived_at__isnull=True,
+                    **account_filter,
+                    state__in=("pending", "submitting", "open", "partial", "uncertain"),
+                ),
+                "account__",
+            ),
+            "market__",
         )
         .select_related("account__exchange", "market__exchange", "market__quote_asset")
         .order_by("-updated_at")[:LIMIT]
     )
     external = (
-        ExternalObservation.objects.filter(
-            account__owner=owner,
-            archived_at__isnull=True,
-            **account_filter,
-            kind__in=("order", "fill", "history"),
+        real_accounts(
+            ExternalObservation.objects.filter(
+                account__owner=owner,
+                archived_at__isnull=True,
+                **account_filter,
+                kind__in=("order", "fill", "history"),
+            ),
+            "account__",
         )
         .select_related(
             "account__exchange",
@@ -158,7 +169,7 @@ def _cards(owner, account_id=None):
         .order_by("-observed_at")[: LIMIT * 2]
     )
     rows = []
-    for trade in paper:
+    for trade in (() if settings.REAL_SPOT_ONLY else paper):
         row = _paper_row(trade)
         row.update(account_label=trade.account.label, account_id=trade.account_id)
         position = getattr(trade, "position", None)
@@ -267,7 +278,9 @@ def api_open_cards(request):
         return JsonResponse({"error": "invalid_account"}, status=400)
     if (
         selected
-        and not UserExchangeAccount.objects.filter(owner=request.user, pk=int(selected)).exists()
+        and not real_accounts(
+            UserExchangeAccount.objects.filter(owner=request.user, pk=int(selected))
+        ).exists()
     ):
         return JsonResponse({"error": "account_not_found"}, status=404)
     return JsonResponse(

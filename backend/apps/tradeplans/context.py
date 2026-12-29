@@ -13,6 +13,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from apps.accounts.security import session_api_required
+from apps.core.public_scope import real_accounts
 from apps.exchanges.adapters import AdapterError
 from apps.exchanges.fees import (
     OWNER_SOURCE,
@@ -39,7 +40,7 @@ def manual_context(request):
     except (TypeError, ValueError):
         return JsonResponse({"error": "شناسه حساب و بازار لازم است."}, status=400)
     account = (
-        UserExchangeAccount.objects.for_user(request.user)
+        real_accounts(UserExchangeAccount.objects.for_user(request.user))
         .filter(pk=account_id, status__in=("connected", "restricted"), permissions__can_read=True)
         .select_related("exchange")
         .first()
@@ -136,7 +137,7 @@ def manual_balance(request):
     except (KeyError, TypeError, ValueError, OverflowError):
         return JsonResponse({"error": "شناسه حساب و بازار معتبر نیست."}, status=400)
     account = (
-        UserExchangeAccount.objects.for_user(request.user)
+        real_accounts(UserExchangeAccount.objects.for_user(request.user))
         .filter(pk=account_id, status__in=("connected", "restricted"), permissions__can_read=True)
         .select_related("exchange")
         .first()
@@ -200,7 +201,7 @@ def manual_fee(request):
     except (KeyError, TypeError, ValueError, OverflowError):
         return JsonResponse({"error": "شناسه حساب و بازار معتبر نیست."}, status=400)
     account = (
-        UserExchangeAccount.objects.for_user(request.user)
+        real_accounts(UserExchangeAccount.objects.for_user(request.user))
         .filter(pk=account_id, status__in=("connected", "restricted"), permissions__can_read=True)
         .select_related("exchange")
         .first()

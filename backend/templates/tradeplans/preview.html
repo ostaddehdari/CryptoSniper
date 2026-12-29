@@ -5,7 +5,7 @@
     <a class="s24-button" href="{% url 'manual-list' %}">همه برنامه‌ها</a>
   </div>
   {% if messages %}{% for message in messages %}<div class="s24-panel s24-notice" role="status">{{ message }}</div>{% endfor %}{% endif %}
-  <div class="s24-panel" style="margin-bottom:16px"><div class="s24-panel-head"><strong>وضعیت Snapshot</strong><span class="s24-status">{{ plan.status|upper }}</span></div><p class="s24-muted">{% if plan.status == 'ready' %}Snapshot تأییدشده؛ تغییر تنظیمات حساب آن را عوض نمی‌کند.{% else %}پیش‌نویس قابل اصلاح؛ برای تأیید باید موجودی و قوانین بازار معتبر باشند.{% endif %}</p></div>
+  <div class="s24-panel" style="margin-bottom:16px"><div class="s24-panel-head"><strong>وضعیت برنامه</strong><span class="s24-status">{{ plan.status|upper }}</span></div><p class="s24-muted">{% if plan.status == 'ready' %}برنامه تأییدشده؛ تغییر تنظیمات حساب آن را عوض نمی‌کند.{% else %}پیش‌نویس قابل اصلاح؛ برای تأیید باید موجودی و قوانین بازار معتبر باشند.{% endif %}</p></div>
 
   <div class="s24-grid s24-trades-focus">
     <article class="s24-panel">
@@ -40,7 +40,7 @@
     <div class="s24-panel-head"><h2>اهداف سود</h2><span class="s24-status">TARGETS</span></div>
     <div class="s24-card-grid">{% for target in snapshot.targets %}<article class="s24-card"><div class="s24-card-head"><div><div class="s24-card-title">TP{{ forloop.counter }}</div><div class="s24-card-sub">فاصله {{ target.distance_percent }}٪</div></div><span class="s24-card-badge">{{ target.share_percent }}٪</span></div><div class="s24-fact" style="margin-top:10px"><span>قیمت</span><strong>{{ target.price }}</strong></div></article>{% endfor %}</div>
     <p class="s24-muted">Feeها تخمینی‌اند؛ هیچ سفارش یا Position واقعی در Preview ایجاد نشده است.</p>
-    <div class="s24-actions">{% if plan.status == 'draft' %}<a class="s24-button" href="{% url 'manual-edit' plan.pk %}">ویرایش طرح</a><form method="post" action="{% url 'manual-confirm' plan.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ plan.revision }}"><button class="s24-button primary" type="submit">تأیید و تثبیت Snapshot (بدون سفارش)</button></form>{% else %}<span class="s24-status">تأییدشده · فقط برای بررسی</span>{% endif %}</div>
+    <div class="s24-actions">{% if plan.status == 'draft' %}<a class="s24-button" href="{% url 'manual-edit' plan.pk %}">ویرایش طرح</a><form method="post" action="{% url 'manual-confirm' plan.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ plan.revision }}"><button class="s24-button primary" type="submit">تأیید اطلاعات (بدون سفارش)</button></form>{% else %}<span class="s24-status">تأییدشده · فقط برای بررسی</span>{% endif %}</div>
   </div>
 
   {% if plan.status == 'ready' %}
@@ -53,11 +53,11 @@
   </div>
   {% endif %}
   {% timezone request.user.timezone %}{% if scheduled_actions %}<div class="s24-panel s24-list-panel"><div class="s24-panel-head"><strong>زمان‌بندی‌های این برنامه</strong></div>{% for action in scheduled_actions %}<div class="s24-fact"><span>#{{ action.pk }} · {{ action.get_state_display }}</span><strong>{{ action.due_at|date:'Y/m/d H:i:s' }}</strong>{% if action.order_id %}<small>سفارش #{{ action.order_id }} · وضعیت آن را در حساب صرافی ببینید.</small>{% endif %}{% if action.state == 'pending' %}<form method="post" action="{% url 'manual-schedule-cancel' action.pk %}">{% csrf_token %}<input type="hidden" name="return_to" value="{% url 'manual-preview' plan.pk %}"><button class="s24-button ghost" type="submit">لغو زمان‌بندی</button></form>{% endif %}</div>{% endfor %}</div>{% endif %}{% endtimezone %}
-  <div class="s24-panel s24-list-panel">
+  {% if not request.real_spot_only %}<div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><h2>اجرای آزمایشی Paper</h2><span class="s24-status">PAPER ONLY</span></div>
     <p class="s24-muted">فقط حساب Simulator و Spot Long با اهرم ۱؛ دستور واقعی به صرافی ارسال نمی‌شود.</p>
     {% if plan.exchange_account.environment == 'paper' and plan.exchange_account.exchange.adapter_code == 'simulator' %}<form method="post" action="{% url 'paper-launch' plan.pk %}">{% csrf_token %}<input type="hidden" name="request_key" value="{{ paper_request_key }}"><button type="submit" class="s24-button primary">ثبت درخواست اجرای Paper با تأیید من</button></form>{% else %}<p class="s24-notice">اجرای Paper فقط برای حساب Simulator در دسترس است.</p>{% endif %}
-  </div>
+  </div>{% endif %}
   {% endif %}
 </section>
 {% endblock %}

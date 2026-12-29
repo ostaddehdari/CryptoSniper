@@ -6,6 +6,7 @@ and never submits orders.
 
 import json
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.http import JsonResponse
 from django.utils import timezone
@@ -14,6 +15,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from apps.accounts.audit import record_audit
 from apps.accounts.security import session_api_required
+from apps.core.public_scope import real_accounts, spot_markets
 from apps.exchanges.models import ExchangeMarket, LiveSpotOrder, UserExchangeAccount
 from apps.exchanges.services import sync_exchange_account as run_account_sync
 from apps.operations.external import observe_external_account
@@ -199,17 +201,21 @@ def _rows(user, view):
         view,
     ).order_by("-updated_at")[:200]
     live = _archived_filter(
-        LiveSpotOrder.objects.filter(owner=user).select_related("account__exchange", "market"),
+        spot_markets(
+            real_accounts(LiveSpotOrder.objects.filter(owner=user), "account__"), "market__"
+        ).select_related("account__exchange", "market"),
         view,
     ).order_by("-updated_at")[:200]
     external = _archived_filter(
-        ExternalObservation.objects.filter(
-            account__owner=user,
-            kind__in=("order", "fill", "history"),
+        real_accounts(
+            ExternalObservation.objects.filter(
+                account__owner=user, kind__in=("order", "fill", "history")
+            ),
+            "account__",
         ).select_related("account__exchange"),
         view,
     ).order_by("-observed_at")[:200]
-    rows = [_paper_row(row) for row in paper]
+    rows = [] if settings.REAL_SPOT_ONLY else [_paper_row(row) for row in paper]
     live_rows = [_live_row(row) for row in live]
     rows += live_rows
     internal_receipts = {
@@ -273,12 +279,17 @@ def api_archive_trade(request):
         pk = int(body.get("id"))
         archived = body.get("archived", True) is True
         value = timezone.now() if archived else None
-        if kind == "paper":
+        if kind == "paper" and not settings.REAL_SPOT_ONLY:
             obj = Trade.objects.get(owner=request.user, pk=pk)
         elif kind == "live":
-            obj = LiveSpotOrder.objects.get(owner=request.user, pk=pk)
+            obj = spot_markets(
+                real_accounts(LiveSpotOrder.objects.filter(owner=request.user), "account__"),
+                "market__",
+            ).get(pk=pk)
         elif kind == "external":
-            obj = ExternalObservation.objects.get(account__owner=request.user, pk=pk)
+            obj = real_accounts(
+                ExternalObservation.objects.filter(account__owner=request.user), "account__"
+            ).get(pk=pk)
         else:
             raise ValidationError("نوع معامله نامعتبر است.")
         obj.archived_at = value
@@ -314,7 +325,7 @@ def api_archive_trade(request):
 def api_refresh_trades(request):
     """Read-sync all usable accounts now so the refresh button has an observable result."""
     accounts = list(
-        UserExchangeAccount.objects.for_user(request.user)
+        real_accounts(UserExchangeAccount.objects.for_user(request.user))
         .filter(status__in=("connected", "restricted"))
         .exclude(credentials_encrypted="")
         .select_related("exchange")[:8]

@@ -3,6 +3,7 @@ from django.core.exceptions import ImproperlyConfigured
 from .base import *
 
 DEPLOYMENT_ENVIRONMENT = "production"
+REAL_SPOT_ONLY = True
 
 if not ALLOWED_HOSTS or "*" in ALLOWED_HOSTS:
     raise ImproperlyConfigured("Production requires explicit DJANGO_ALLOWED_HOSTS.")

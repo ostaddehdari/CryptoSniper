@@ -1,6 +1,7 @@
 from decimal import Decimal
 from types import SimpleNamespace
 
+from django.conf import settings
 from django.core.cache import cache
 
 from .models import PerformanceAggregate, ReportRefreshState
@@ -13,7 +14,7 @@ def report_dataset(user, cleaned):
     group = cleaned.get("group") or "total"
     state = ReportRefreshState.objects.filter(owner=user).first()
     cache_key = (
-        f"reports:v1:{user.pk}:{state.built_version if state else 0}:"
+        f"reports:v2:{settings.REAL_SPOT_ONLY}:{user.pk}:{state.built_version if state else 0}:"
         f"{period}:{group}:{cleaned.get('date_from')}:{cleaned.get('date_to')}"
     )
     cached = None
@@ -28,6 +29,8 @@ def report_dataset(user, cleaned):
     query = PerformanceAggregate.objects.filter(
         owner=user, timezone=user.timezone, period_kind=period, dimension_kind=group
     )
+    if settings.REAL_SPOT_ONLY:
+        query = query.filter(mode="live")
     if cleaned.get("date_from"):
         query = query.filter(period_start__gte=cleaned["date_from"])
     if cleaned.get("date_to"):

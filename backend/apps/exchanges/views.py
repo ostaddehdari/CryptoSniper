@@ -16,6 +16,7 @@ from kombu.exceptions import OperationalError
 
 from apps.accounts.audit import record_audit
 from apps.accounts.security import session_api_required, step_up_required
+from apps.core.public_scope import real_accounts
 from apps.tradeplans.models import ScheduledSpotAction
 from apps.tradeplans.scheduling import parse_owner_time, schedule_close
 
@@ -32,7 +33,7 @@ from .tasks import live_spot_order, sync_exchange_account
 
 def _owned_account(user, pk):
     return get_object_or_404(
-        UserExchangeAccount.objects.for_user(user).select_related("exchange"), pk=pk
+        real_accounts(UserExchangeAccount.objects.for_user(user)).select_related("exchange"), pk=pk
     )
 
 
@@ -41,7 +42,7 @@ def _owned_account(user, pk):
 @require_GET
 def exchange_center(request):
     accounts = (
-        UserExchangeAccount.objects.for_user(request.user)
+        real_accounts(UserExchangeAccount.objects.for_user(request.user))
         .exclude(credentials_encrypted="")
         .select_related("exchange")
     )
@@ -372,7 +373,8 @@ def enable_exchange_account(request, pk):
     with transaction.atomic():
         get_user_model().objects.select_for_update().get(pk=request.user.pk)
         account = get_object_or_404(
-            UserExchangeAccount.objects.for_user(request.user).select_for_update(), pk=pk
+            real_accounts(UserExchangeAccount.objects.for_user(request.user)).select_for_update(),
+            pk=pk,
         )
         if (
             account.status != UserExchangeAccount.Status.DISABLED
@@ -567,6 +569,11 @@ def _account_payload(account):
 @never_cache
 @require_GET
 def api_exchanges(request):
+    catalog_queryset = Exchange.objects.filter(enabled=True)
+    if settings.REAL_SPOT_ONLY:
+        catalog_queryset = catalog_queryset.filter(spot_supported=True).exclude(
+            adapter_code="simulator"
+        )
     catalog = [
         {
             "code": exchange.code,
@@ -576,11 +583,11 @@ def api_exchanges(request):
             "futures": False,
             "sandbox": exchange.sandbox_supported,
         }
-        for exchange in Exchange.objects.filter(enabled=True)
+        for exchange in catalog_queryset
     ]
     accounts = [
         _account_payload(account)
-        for account in UserExchangeAccount.objects.for_user(request.user)
+        for account in real_accounts(UserExchangeAccount.objects.for_user(request.user))
         .exclude(status=UserExchangeAccount.Status.DISABLED)
         .exclude(credentials_encrypted="")
         .select_related("exchange")

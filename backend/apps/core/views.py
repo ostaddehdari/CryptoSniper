@@ -51,7 +51,7 @@ def web_manifest(request):
             "id": reverse("home"),
             "name": "CryptoSniper",
             "short_name": "CryptoSniper",
-            "description": "فضای مدیریت معاملات Paper و گزارش عملکرد",
+            "description": "فضای مدیریت معاملات Spot و گزارش عملکرد",
             "lang": "fa",
             "dir": "rtl",
             "start_url": reverse("app-shell"),

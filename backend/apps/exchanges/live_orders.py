@@ -66,7 +66,10 @@ def validate_live_spot_intent(account, market, *, side, amount, price):
     if not market.min_notional or market.min_notional <= 0:
         raise ValidationError("Min Notional بازار همگام نشده است.")
     fee_rate = require_fee(account, market, for_execution=True).taker_fee
-    if not market.synced_at or market.synced_at < timezone.now() - timedelta(minutes=15):
+    now = timezone.now()
+    if not market.synced_at or not (
+        now - timedelta(minutes=15) <= market.synced_at <= now + timedelta(seconds=5)
+    ):
         raise ValidationError("قواعد بازار تازه نیست؛ ابتدا حساب را همگام‌سازی کنید.")
     if amount % market.amount_step:
         raise ValidationError("مقدار سفارش با Lot Step صرافی سازگار نیست.")
@@ -86,7 +89,9 @@ def validate_live_spot_intent(account, market, *, side, amount, price):
         .order_by("-captured_at")
         .first()
     )
-    if not balance or balance.captured_at < timezone.now() - timedelta(minutes=15):
+    if not balance or not (
+        now - timedelta(minutes=15) <= balance.captured_at <= now + timedelta(seconds=5)
+    ):
         raise ValidationError("موجودی تازه نیست؛ ابتدا حساب صرافی را همگام‌سازی کنید.")
     if side == "buy":
         required = notional * (Decimal("1") + fee_rate)

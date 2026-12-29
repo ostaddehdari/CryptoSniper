@@ -9,6 +9,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from apps.accounts.security import step_up_required
+from apps.core.public_scope import real_accounts
 from apps.exchanges.adapters import AdapterError
 from apps.exchanges.models import ExchangeMarket
 from apps.operations.models import ExternalObservation, ExternalTradePolicy
@@ -47,7 +48,9 @@ SAFE_FIELDS = (
 
 def _owned(user, pk):
     return get_object_or_404(
-        ExternalObservation.objects.select_related("account__exchange"),
+        real_accounts(
+            ExternalObservation.objects.select_related("account__exchange"), "account__"
+        ),
         account__owner=user,
         pk=pk,
     )
@@ -58,8 +61,11 @@ def _owned(user, pk):
 @require_GET
 def list_external(request):
     items = list(
-        ExternalObservation.objects.filter(
-            account__owner=request.user, kind__in=("order", "fill", "history")
+        real_accounts(
+            ExternalObservation.objects.filter(
+                account__owner=request.user, kind__in=("order", "fill", "history")
+            ),
+            "account__",
         )
         .select_related("account__exchange")
         .order_by("-observed_at")[:200]
@@ -81,7 +87,10 @@ def list_external(request):
     for row in rows:
         row["coverage"] = coverage_for(policies.get(row["item"].pk))
     assets = list(
-        ExternalObservation.objects.filter(account__owner=request.user, kind="asset")
+        real_accounts(
+            ExternalObservation.objects.filter(account__owner=request.user, kind="asset"),
+            "account__",
+        )
         .select_related("account__exchange")
         .order_by("-observed_at")[:200]
     )

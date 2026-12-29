@@ -7,6 +7,7 @@ from django.db.models import Q
 from django.utils import timezone
 from redis.exceptions import RedisError
 
+from apps.core.public_scope import real_accounts, spot_markets
 from apps.exchanges.models import ExchangeMarket, UserExchangeAccount
 
 SEARCH_TERM = re.compile(r"^[\w /-]{0,48}$")
@@ -18,7 +19,7 @@ def eligible_markets(user):
     # A provider can be read-only; that permits watching prices but never trading.
     readable_ids = []
     for account in (
-        UserExchangeAccount.objects.for_user(user)
+        real_accounts(UserExchangeAccount.objects.for_user(user))
         .select_related("exchange")
         .filter(
             status__in=(UserExchangeAccount.Status.CONNECTED, UserExchangeAccount.Status.RESTRICTED)
@@ -27,7 +28,7 @@ def eligible_markets(user):
         if account.permissions.get("can_read") is True:
             readable_ids.append(account.exchange_id)
     return (
-        ExchangeMarket.objects.filter(exchange_id__in=readable_ids, active=True)
+        spot_markets(ExchangeMarket.objects.filter(exchange_id__in=readable_ids, active=True))
         .select_related("exchange", "base_asset", "quote_asset")
         .order_by("exchange__code", "symbol", "market_type")
     )

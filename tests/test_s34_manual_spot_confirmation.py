@@ -1,10 +1,13 @@
 """Manual buy/sell confirmation: local DB intents only; broker and providers are mocked."""
 
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 
 import pytest
 from apps.accounts.security import STEP_UP_SESSION_KEY
+from apps.exchanges.adapters import InvalidProviderResponse, Order, OrderStatus
+from apps.exchanges.live_orders import _validate_receipt
 from apps.exchanges.models import BalanceSnapshot, LiveSpotOrder
 from apps.tradeplans.forms import ManualTradeForm
 from apps.tradeplans.live_entry import entry_intent, signed_intent, verify_intent
@@ -146,3 +149,58 @@ def test_sale_signature_rejects_changed_balance_and_expired_market(django_user_m
     with pytest.raises(ValidationError):
         entry_intent(plan, allow_draft=True)
     assert not LiveSpotOrder.objects.exists()
+
+
+@pytest.mark.django_db
+def test_limit_receipt_validation_and_owner_receipt_display(client, django_user_model):
+    owner = django_user_model.objects.create_user(username="receipt-owner")
+    other = django_user_model.objects.create_user(username="receipt-other")
+    account, market = _live_account(owner)
+    order = LiveSpotOrder.objects.create(
+        owner=owner,
+        account=account,
+        market=market,
+        client_order_id="fixture-client",
+        external_order_id="fixture-receipt-123",
+        side="sell",
+        order_type="limit",
+        amount=D("0.002"),
+        price=D("65000"),
+        filled_amount=D("0.001"),
+        average_price=D("65000"),
+        provider_fee_amount=D("0.065"),
+        provider_fee_asset="USDT",
+        state=LiveSpotOrder.State.PARTIAL,
+    )
+    receipt = Order(
+        order_id=order.external_order_id,
+        client_order_id=order.client_order_id,
+        symbol=market.symbol,
+        side="sell",
+        order_type="limit",
+        amount=order.amount,
+        price=order.price,
+        filled_amount=order.filled_amount,
+        average_price=order.average_price,
+        status=OrderStatus.PARTIAL,
+        created_at=timezone.now(),
+        fee_amount=order.provider_fee_amount,
+        fee_asset=order.provider_fee_asset,
+    )
+    _validate_receipt(order, receipt)
+    with pytest.raises(InvalidProviderResponse):
+        _validate_receipt(order, replace(receipt, fee_amount=D("-1")))
+    with pytest.raises(InvalidProviderResponse):
+        _validate_receipt(order, replace(receipt, order_id="different-order"))
+    assert order.remaining_amount == D("0.001")
+    url = reverse("exchange-account-detail", args=[account.pk])
+    client.force_login(other)
+    assert client.get(url).status_code == 404
+    client.force_login(owner)
+    response = client.get(url)
+    assert response.status_code == 200
+    assert b"fixture-receipt-123" in response.content
+    assert "آخرین رسید تأییدشده صرافی".encode() in response.content
+    order.state = LiveSpotOrder.State.UNCERTAIN
+    order.save(update_fields=["state"])
+    assert "نتیجه نهایی هنوز تأیید نشده".encode() in client.get(url).content

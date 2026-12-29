@@ -310,6 +310,11 @@ class LiveSpotOrder(models.Model):
             ),
         ]
 
+    @property
+    def remaining_amount(self):
+        """Derived from the last persisted provider fill, never an inferred execution."""
+        return max(Decimal("0"), self.amount - self.filled_amount)
+
     def __str__(self):
         return f"{self.account.exchange.code}:{self.client_order_id}"
 

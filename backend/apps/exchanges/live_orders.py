@@ -362,18 +362,21 @@ def _validate_receipt(order, receipt):
         not receipt.average_price.is_finite() or receipt.average_price <= 0
     ):
         raise InvalidProviderResponse("provider_order_average_invalid")
-    if order.order_type == "market":
-        if receipt.filled_amount > 0 and not receipt.average_price:
-            raise InvalidProviderResponse("provider_market_average_missing")
-        for value in (receipt.fee_amount, receipt.filled_quote):
-            if value is not None and (not value.is_finite() or value < 0):
-                raise InvalidProviderResponse("provider_market_receipt_value_invalid")
-        if receipt.fee_asset and (
-            not receipt.fee_asset.isascii()
-            or not receipt.fee_asset.replace("_", "").isalnum()
-            or len(receipt.fee_asset) > 32
-        ):
-            raise InvalidProviderResponse("provider_fee_asset_invalid")
+    if order.order_type == "market" and receipt.filled_amount > 0 and not receipt.average_price:
+        raise InvalidProviderResponse("provider_market_average_missing")
+    for value in (receipt.fee_amount, receipt.filled_quote):
+        if value is not None and (not value.is_finite() or value < 0):
+            raise InvalidProviderResponse(
+                "provider_market_receipt_value_invalid"
+                if order.order_type == "market"
+                else "provider_receipt_value_invalid"
+            )
+    if receipt.fee_asset and (
+        not receipt.fee_asset.isascii()
+        or not receipt.fee_asset.replace("_", "").isalnum()
+        or len(receipt.fee_asset) > 32
+    ):
+        raise InvalidProviderResponse("provider_fee_asset_invalid")
 
 
 def _save_provider_money(order, receipt):

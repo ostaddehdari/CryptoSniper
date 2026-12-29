@@ -169,7 +169,7 @@ def _cards(owner, account_id=None):
         .order_by("-observed_at")[: LIMIT * 2]
     )
     rows = []
-    for trade in (() if settings.REAL_SPOT_ONLY else paper):
+    for trade in () if settings.REAL_SPOT_ONLY else paper:
         row = _paper_row(trade)
         row.update(account_label=trade.account.label, account_id=trade.account_id)
         position = getattr(trade, "position", None)

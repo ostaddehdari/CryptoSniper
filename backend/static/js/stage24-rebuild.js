@@ -993,15 +993,16 @@
     const terms=plan.snapshot || {};
     const account=selectedCapabilities?.account || {};
     const market=terms.entry_mode==="market";
-    const ready=market ? selectedCapabilities?.live?.market_ready : selectedCapabilities?.live?.limit_ready;
+    const aligned=String(account.id)===String(plan.account_id) && String(state.market?.id)===String(plan.market_id);
+    const ready=aligned && (market ? selectedCapabilities?.live?.market_ready : selectedCapabilities?.live?.limit_ready);
     const blockers=(market ? selectedCapabilities?.live?.market_blockers : selectedCapabilities?.live?.blockers)||[];
     const targets=terms.targets || [];
     const rows=[
-      ["حساب و صرافی", [account.label,account.exchange].filter(Boolean).join(" · ")],
-      ["بازار",state.market?.symbol],["جهت","خرید Spot"],["نوع سفارش",market?"Market":"Limit"],
+      ["حساب و صرافی", [aligned ? account.label : "#"+plan.account_id,terms.exchange].filter(Boolean).join(" · ")],
+      ["بازار",terms.market_symbol],["جهت","خرید Spot"],["نوع سفارش",market?"Market":"Limit"],
       [market?"قیمت مرجع":"قیمت Limit",terms.entry_price],["مقدار",terms.quantity],
       ["ارزش سفارش",terms.notional ? terms.notional+" "+terms.quote_asset : null],
-      ["کارمزد تخمینی",terms.fee_verified ? terms.estimated_entry_fee : "نرخ اجرای واقعی تأیید نشده"],
+      ["کارمزد تخمینی",terms.fee_verified ? terms.estimated_entry_fee_amount+" "+terms.estimated_entry_fee_asset : "نرخ اجرای واقعی تأیید نشده"],
       ...[1,2,3,4].map((slot)=>["TP"+slot,targets[slot-1]?.price]),
       ["SL",terms.stop_loss]
     ];

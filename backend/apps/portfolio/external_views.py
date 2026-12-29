@@ -48,9 +48,7 @@ SAFE_FIELDS = (
 
 def _owned(user, pk):
     return get_object_or_404(
-        real_accounts(
-            ExternalObservation.objects.select_related("account__exchange"), "account__"
-        ),
+        real_accounts(ExternalObservation.objects.select_related("account__exchange"), "account__"),
         account__owner=user,
         pk=pk,
     )

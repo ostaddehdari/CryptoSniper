@@ -440,16 +440,28 @@ class NobitexAdapter(SpotAdapterBase):
     def recover_market_order(self, *, client_order_id, symbol, created_at, external_order_id=""):
         """Find terminal or open Market receipt with independent identity checks."""
         receipt = self.fetch_historical_order_by_client_id(
-            client_order_id, symbol, created_at, external_order_id=external_order_id
+            client_order_id,
+            symbol,
+            created_at,
+            external_order_id=external_order_id,
+            include_linked_trades=True,
         )
         if receipt.order_type != "market" or (
             external_order_id and receipt.order_id != external_order_id
         ):
             raise InvalidProviderResponse("nobitex_recovery_identity_mismatch")
+        if receipt.filled_quote is not None:
+            return receipt
         return self.enrich_market_trade_receipt(receipt)
 
     def fetch_historical_order_by_client_id(
-        self, client_order_id, symbol, created_at, *, external_order_id=""
+        self,
+        client_order_id,
+        symbol,
+        created_at,
+        *,
+        external_order_id="",
+        include_linked_trades=False,
     ):
         """Find an exact client ID or a previously acknowledged external ID after close.
 
@@ -466,15 +478,20 @@ class NobitexAdapter(SpotAdapterBase):
             "srcCurrency": base.lower(),
             "dstCurrency": "rls" if quote == "IRT" else quote.lower(),
             "order": "-created_at",
-            "pageSize": 100,
+            "pageSize": 50 if include_linked_trades else 100,
         }
+        if include_linked_trades:
+            # Official orders/list supports all trades embedded in each order
+            # only with pageSize <= 50 and details=2. This is a read, not a write.
+            params["includeTrades"] = "true"
         matches = []
-        for page in range(1, 3):
+        max_pages = 4 if include_linked_trades else 2
+        for page in range(1, max_pages + 1):
             payload = self._request(
                 "GET", "/market/orders/list", dict(params, page=page), signed=True
             )
             rows = payload.get("orders")
-            if not isinstance(rows, list) or len(rows) > 100:
+            if not isinstance(rows, list) or len(rows) > params["pageSize"]:
                 raise InvalidProviderResponse("nobitex_invalid_recovery_history")
             for row in rows:
                 if not isinstance(row, dict):
@@ -534,12 +551,65 @@ class NobitexAdapter(SpotAdapterBase):
                 receipt = self._nobitex_order(row)
                 if receipt.symbol != symbol:
                     raise InvalidProviderResponse("nobitex_recovery_symbol_mismatch")
-                matches.append(receipt)
-            if len(rows) < 100:
+                matches.append((receipt, row.get("trades")))
+            if len(rows) < params["pageSize"]:
                 break
         if len(matches) != 1:
             raise InvalidProviderResponse("nobitex_history_recovery_not_unique")
-        return matches[0]
+        receipt, trades = matches[0]
+        if include_linked_trades and trades is not None:
+            return self._enrich_linked_market_trade_receipt(receipt, trades)
+        return receipt
+
+    @staticmethod
+    def _enrich_linked_market_trade_receipt(receipt, trades):
+        """Use authenticated fills nested under an independently matched order.
+
+        The parent order establishes identity; optional redundant identifiers
+        must agree. Missing or incomplete fill data is never fabricated.
+        """
+        if receipt.order_type != "market" or not receipt.filled_amount:
+            return receipt
+        if not isinstance(trades, list):
+            raise InvalidProviderResponse("nobitex_invalid_linked_trades")
+        seen = set()
+        filled = Decimal("0")
+        total = Decimal("0")
+        units = set()
+        for trade in trades:
+            if not isinstance(trade, dict):
+                raise InvalidProviderResponse("nobitex_invalid_linked_trade")
+            tid = str(trade.get("id") or "")
+            if not tid or tid in seen:
+                raise InvalidProviderResponse("nobitex_invalid_linked_trade_identity")
+            if trade.get("orderId") is not None and str(trade["orderId"]) != receipt.order_id:
+                raise InvalidProviderResponse("nobitex_linked_trade_order_mismatch")
+            if trade.get("type") is not None and str(trade["type"]).lower() != receipt.side:
+                raise InvalidProviderResponse("nobitex_linked_trade_side_mismatch")
+            if trade.get("market") is not None:
+                market = str(trade["market"]).replace("-", "/").upper()
+                if market.endswith("/RLS"):
+                    market = market[:-3] + "IRT"
+                if market != receipt.symbol:
+                    raise InvalidProviderResponse("nobitex_linked_trade_symbol_mismatch")
+            seen.add(tid)
+            filled += decimal(trade.get("amount"))
+            total += decimal(trade.get("total"))
+            units.add(str(trade.get("feeCurrency") or "").upper())
+        if filled > receipt.filled_amount:
+            raise InvalidProviderResponse("nobitex_linked_trade_fill_exceeds_order")
+        if filled != receipt.filled_amount:
+            return receipt
+        # Without explicit, uniform fee units, retain the order's fee fields.
+        if len(units) != 1 or not next(iter(units)):
+            return replace(receipt, filled_quote=total)
+        unit = next(iter(units))
+        fee = sum((decimal(t.get("fee"), allow_zero=True) for t in trades), Decimal("0"))
+        if receipt.fee_amount is not None and receipt.fee_amount != fee:
+            raise InvalidProviderResponse("nobitex_trade_fee_mismatch")
+        if receipt.fee_asset and receipt.fee_asset != unit:
+            raise InvalidProviderResponse("nobitex_trade_fee_asset_mismatch")
+        return replace(receipt, filled_quote=total, fee_amount=fee, fee_asset=unit)
 
     def enrich_market_trade_receipt(self, receipt):
         """Verify executed quote and optional fee unit from actual order-linked trades.

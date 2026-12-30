@@ -228,3 +228,74 @@ def test_nobitex_known_id_recovery_with_legacy_missing_client_id(monkeypatch):
         adapter.recover_market_order(
             client_order_id="cs-test", symbol="BTC/USDT", created_at=now, external_order_id="123"
         )
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+@pytest.mark.parametrize("explicit_unit", [False, True])
+def test_nobitex_linked_history_exact_known_id(side, explicit_unit, monkeypatch):
+    adapter = NobitexAdapter(environment="live")
+    now = timezone.now()
+    row = dict(nobitex_row(now), clientOrderId=None, type=side)
+    trade = {"id": 1, "amount": "0.001", "total": "65", "fee": "0.01"}
+    if explicit_unit:
+        trade["feeCurrency"] = "USDT"
+    row["trades"] = [trade]
+    calls = []
+
+    def request(method, path, params, signed):
+        calls.append((method, path, params, signed))
+        return {"orders": [row]}
+
+    monkeypatch.setattr(adapter, "_request", request)
+    receipt = adapter.recover_market_order(
+        client_order_id="cs-test", symbol="BTC/USDT", created_at=now, external_order_id="123"
+    )
+    assert receipt.order_id == "123" and receipt.side == side
+    assert receipt.filled_quote == D("65") and receipt.fee_amount == D("0.01")
+    assert receipt.fee_asset == ("USDT" if explicit_unit else None)
+    assert len(calls) == 1
+    method, path, params, signed = calls[0]
+    assert (method, path, signed) == ("GET", "/market/orders/list", True)
+    assert (params["includeTrades"], params["details"], params["pageSize"]) == ("true", 2, 50)
+    with pytest.raises(InvalidProviderResponse, match="recovery_not_unique"):
+        adapter.recover_market_order(client_order_id="cs-test", symbol="BTC/USDT", created_at=now)
+
+
+@pytest.mark.parametrize("mode", ["duplicate", "foreign_order", "foreign_market", "overfill"])
+def test_nobitex_linked_receipt_never_accepts_mismatched_fill(mode, monkeypatch):
+    adapter = NobitexAdapter(environment="live")
+    now = timezone.now()
+    row = nobitex_row(now)
+    trade = {"id": 1, "amount": "0.001", "total": "65", "fee": "0.01"}
+    row["trades"] = [trade]
+    if mode == "duplicate":
+        row["trades"].append(dict(trade))
+    elif mode == "foreign_order":
+        trade["orderId"] = "456"
+    elif mode == "foreign_market":
+        trade["market"] = "ETH-USDT"
+    else:
+        trade["amount"] = "0.002"
+    monkeypatch.setattr(adapter, "_request", lambda *a, **k: {"orders": [row]})
+    with pytest.raises(InvalidProviderResponse):
+        adapter.recover_market_order(client_order_id="cs-test", symbol="BTC/USDT", created_at=now)
+
+
+def test_nobitex_incomplete_linked_history_falls_back_to_read_only_trades(monkeypatch):
+    adapter = NobitexAdapter(environment="live")
+    now = timezone.now()
+    row = dict(nobitex_row(now), trades=[{"id": 1, "amount": "0.0001", "total": "6.5"}])
+    calls = []
+
+    def request(method, path, params, signed):
+        calls.append((method, path))
+        if path.endswith("orders/list"):
+            return {"orders": [row]}
+        return {"trades": [], "hasNext": False}
+
+    monkeypatch.setattr(adapter, "_request", request)
+    receipt = adapter.recover_market_order(
+        client_order_id="cs-test", symbol="BTC/USDT", created_at=now
+    )
+    assert receipt.filled_quote is None
+    assert calls == [("GET", "/market/orders/list"), ("GET", "/market/trades/list")]

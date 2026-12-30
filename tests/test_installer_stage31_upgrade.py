@@ -20,6 +20,8 @@ VERIFIED_PREDECESSOR = "6c129c0d9da4781a47361a32a90943f3483bff0a"
         ("7b1fe7316cfd7b7f4a0838e3f309f5d0eb84c5eb", False, True),
         ("0fe20647af0a133e1384ca1eff4c446146f05bf1", False, True),
         ("0fe20647af0a133e1384ca1eff4c446146f05bf1", True, False),
+        ("a9b4838003ca0290a94a8203b0ad488bacc23d41", False, True),
+        ("a9b4838003ca0290a94a8203b0ad488bacc23d41", True, False),
         ("dfb49ba4d1c185f37bda50997a595abf3f6a6a5d", False, True),
         ("10fa859a995f6b65727f0c757fb2b993c392922a", False, True),
         ("0" * 40, False, False),

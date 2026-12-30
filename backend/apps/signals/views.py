@@ -201,7 +201,13 @@ def source_settings(request):
 @login_required
 @never_cache
 @require_http_methods(["GET", "POST"])
-def telegram_settings(request):
+def telegram_settings(request, trading_form=None):
+    from apps.accounts.forms import TradingPreferencesForm
+    from apps.accounts.views import _preferences_for
+
+    supplied_trading_form = trading_form is not None
+    if trading_form is None:
+        trading_form = TradingPreferencesForm(instance=_preferences_for(request.user))
     account, _ = TelegramAccount.objects.get_or_create(owner=request.user)
     discovered = request.session.get("telegram_discovered_channels", [])
     choices = [(str(row["peer_id"]), row["title"]) for row in discovered]
@@ -212,7 +218,7 @@ def telegram_settings(request):
         prefix="channel",
         initial={"min_confidence": 80, "paper_capital": 100},
     )
-    if request.method == "POST":
+    if request.method == "POST" and not supplied_trading_form:
         action = request.POST.get("action")
         try:
             sensitive_actions = {"connect", "resend", "code", "revoke"}
@@ -357,6 +363,7 @@ def telegram_settings(request):
         "signals/telegram_settings.html",
         {
             "nav": "settings",
+            "trading_form": trading_form,
             "account": account,
             "connect_form": connect_form,
             "code_form": code_form,

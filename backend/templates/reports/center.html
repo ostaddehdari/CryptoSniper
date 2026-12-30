@@ -1,4 +1,4 @@
-{% extends 'shell.html' %}{% block title %}گزارش عملکرد | CryptoSniper{% endblock %}{% block content %}
+{% extends 'shell.html' %}{% load money_display %}{% block title %}گزارش عملکرد | CryptoSniper{% endblock %}{% block content %}
 <section class="s24-page">
   <div class="s24-section-head">
     <div><h1>عملکرد و هزینه‌ها</h1><p>گزارش مبتنی بر Fill واقعی؛ سود، کارمزد و هزینه Margin بدون حدس. بازه‌ها بر پایهٔ زمان حساب: <b dir="ltr">{{ request.user.timezone }}</b></p></div>
@@ -12,16 +12,16 @@
   <div class="s24-overview-cards">
     <article class="s24-panel"><span class="s24-overview-label">معاملات بسته</span><strong class="s24-overview-number">{{ dataset.total.trade_count }}</strong><small>{{ dataset.total.unknown_count }} نامعلوم</small></article>
     <article class="s24-panel"><span class="s24-overview-label">نرخ برد</span><strong class="s24-overview-number">{% if dataset.total.win_rate is not None %}{{ dataset.total.win_rate|floatformat:2 }}٪{% else %}—{% endif %}</strong></article>
-    <article class="s24-panel"><span class="s24-overview-label">سود خالص</span><strong class="s24-overview-number" dir="ltr">{{ dataset.total.net_realized|floatformat:8 }}</strong></article>
+    <article class="s24-panel"><span class="s24-overview-label">سود خالص</span><strong class="s24-overview-number" dir="ltr">{% with currency=dataset.rows|common_currency %}{% if currency == 'USDT' %}{{ dataset.total.net_realized|money_display:currency }}{% elif currency %}{{ dataset.total.net_realized|floatformat:8 }}{% else %}—{% endif %}{% endwith %}</strong></article>
   </div>
 
   <div class="s24-panel s24-list-panel">
     <div class="s24-panel-head"><strong>روند عملکرد</strong><span class="s24-muted">{% if dataset.latest %}آخرین تجمیع {{ dataset.latest }}{% endif %}</span></div>
     {% if dataset.rows %}
-    <div class="s24-report-bars">{% for row in dataset.rows %}<a class="s24-report-bar {{ row.bar_sign }}" {% if row.drill_query %}href="{% url 'paper-trades' %}?tab=history&{{ row.drill_query }}"{% else %}href="{% url 'paper-trades' %}?tab=history"{% endif %}><span>{{ row.period_start }} · {{ row.dimension_value }}</span><i style="--bar:{{ row.bar_percent }}%"></i><strong dir="ltr">{{ row.net_realized|floatformat:8 }}</strong></a>{% endfor %}</div>
+    <div class="s24-report-bars">{% for row in dataset.rows %}<a class="s24-report-bar {{ row.bar_sign }}" {% if row.drill_query %}href="{% url 'paper-trades' %}?tab=history&{{ row.drill_query }}"{% else %}href="{% url 'paper-trades' %}?tab=history"{% endif %}><span>{{ row.period_start }} · {{ row.dimension_value }}</span><i style="--bar:{{ row.bar_percent }}%"></i><strong dir="ltr">{% if row.currency == 'USDT' %}{{ row.net_realized|money_display:row.currency }}{% else %}{{ row.net_realized|floatformat:8 }}{% endif %}</strong></a>{% endfor %}</div>
     {% else %}<div class="s24-empty-inline">هنوز داده تجمیع‌شده‌ای در این بازه نیست.</div>{% endif %}
   </div>
 
-  {% if dataset.rows %}<div class="s24-panel s24-list-panel"><div class="s24-table-scroll"><table class="s24-table"><thead><tr><th>دوره</th><th>تفکیک</th><th>معامله</th><th>برد/باخت/سر‌به‌سر</th><th>ناخالص</th><th>کارمزد</th><th>بهره</th><th>خالص</th></tr></thead><tbody>{% for row in dataset.rows %}<tr><td>{{ row.period_start }}</td><td>{{ row.dimension_value }} · {{ row.currency }}</td><td>{{ row.trade_count }}</td><td>{{ row.wins }} / {{ row.losses }} / {{ row.breakeven }}</td><td dir="ltr">{{ row.gross_realized|floatformat:8 }}</td><td dir="ltr">{{ row.fees|floatformat:8 }}</td><td dir="ltr">{{ row.margin_interest|floatformat:8 }}</td><td dir="ltr"><strong>{{ row.net_realized|floatformat:8 }}</strong></td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+  {% if dataset.rows %}<div class="s24-panel s24-list-panel"><div class="s24-table-scroll"><table class="s24-table"><thead><tr><th>دوره</th><th>تفکیک</th><th>معامله</th><th>برد/باخت/سر‌به‌سر</th><th>ناخالص</th><th>کارمزد</th><th>بهره</th><th>خالص</th></tr></thead><tbody>{% for row in dataset.rows %}<tr><td>{{ row.period_start }}</td><td>{{ row.dimension_value }} · {{ row.currency }}</td><td>{{ row.trade_count }}</td><td>{{ row.wins }} / {{ row.losses }} / {{ row.breakeven }}</td><td dir="ltr">{% if row.currency == 'USDT' %}{{ row.gross_realized|money_display:row.currency }}{% else %}{{ row.gross_realized|floatformat:8 }}{% endif %}</td><td dir="ltr">{% if row.currency == 'USDT' %}{{ row.fees|money_display:row.currency }}{% else %}{{ row.fees|floatformat:8 }}{% endif %}</td><td dir="ltr">{% if row.currency == 'USDT' %}{{ row.margin_interest|money_display:row.currency }}{% else %}{{ row.margin_interest|floatformat:8 }}{% endif %}</td><td dir="ltr"><strong>{% if row.currency == 'USDT' %}{{ row.net_realized|money_display:row.currency }}{% else %}{{ row.net_realized|floatformat:8 }}{% endif %}</strong></td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
 </section>
 {% endblock %}

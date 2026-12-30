@@ -1,6 +1,6 @@
 {% extends 'shell.html' %}{% block title %}مرکز عملیات | CryptoSniper{% endblock %}{% block content %}
 <section class="s24-page">
-  <div class="s24-section-head"><div><h1>مرکز عملیات و بازیابی</h1><p>کنترل صف‌ها، حساب‌ها، تطبیق و خطاهای نیازمند رسیدگی.</p></div><span class="s24-status">PAPER CONTROL</span></div>
+  <div class="s24-section-head"><div><h1>مرکز عملیات و بازیابی</h1><p>کنترل صف‌ها، حساب‌ها، تطبیق و خطاهای نیازمند رسیدگی.</p></div><span class="s24-status">{% if request.real_spot_only %}REAL SPOT{% else %}PAPER CONTROL{% endif %}</span></div>
   {% for message in messages %}<div class="s24-panel s24-notice">{{ message }}</div>{% endfor %}
 
   <div class="s24-grid s24-trades-focus">

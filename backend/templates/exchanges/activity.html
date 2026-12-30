@@ -1,0 +1,30 @@
+{% extends "shell.html" %}{% block title %}اطلاعات تکمیلی حساب | CryptoSniper{% endblock %}
+{% block content %}
+<section class="s24-page">
+  <div class="s24-section-head"><div><h1>اطلاعات تکمیلی حساب</h1><p>{{ account.label }} · {{ account.exchange.name }}</p></div>
+    <a class="s24-button" href="{% url 'exchange-account-detail' account.pk %}">بازگشت به حساب</a></div>
+  {% if market %}
+  <div class="s24-panel"><div class="s24-panel-head"><strong>{{ market.symbol }} · تاریخچه Spot</strong><small>{{ activity.read_at|date:"Y/m/d H:i:s" }}</small></div>
+    <p class="s24-muted">حداکثر ۱۰ سفارش گزارش‌شده در هفت روز اخیر. فقط داده خواندنی؛ هیچ معامله‌ای ارسال نشده است.</p>
+    <div class="s24-table-scroll"><table class="s24-table">
+    <thead><tr><th>جهت</th><th>نوع</th><th>مقدار اجراشده ({{ market.base_asset.symbol }})</th><th>کارمزد پرداخت‌شده</th><th>زمان</th></tr></thead>
+    <tbody>{% for row in activity.orders %}<tr><td>{{ row.side }}</td><td>{{ row.kind }}</td><td dir="ltr">{{ row.filled_base }}</td><td dir="ltr">{{ row.fee|default_if_none:"—" }} {{ row.fee_asset|default_if_none:"" }}</td><td>{{ row.created_at|date:"Y/m/d H:i:s" }}</td></tr>
+    {% empty %}<tr><td colspan="5">صرافی سفارشی گزارش نکرد.</td></tr>{% endfor %}</tbody></table></div>
+  </div>
+  <div class="s24-panel"><div class="s24-panel-head"><strong>کارمزد مؤثر مشاهده‌شده (نه تعرفه فعلی)</strong></div>
+    {% for row in activity.samples %}<div class="s24-fact"><span>{{ row.role|upper }} · نرخ کسری</span><strong dir="ltr">{{ row.rate }}</strong><small>{{ row.observed_at|date:"Y/m/d H:i:s" }}</small></div>{% empty %}<p>نمونه قابل‌تطبیق در ۲۴ ساعت اخیر یافت نشد.</p>{% endfor %}
+    <p class="s24-muted">فقط در صورت وجود نمونه Taker مثبت و تطبیق مقدار اجراشده، برای پیش‌نمایش همان بازار استفاده می‌شود؛ به‌معنی تأیید نرخ فعلی یا اجرای Live نیست.</p>
+  </div>
+  {% else %}
+  <div class="s24-panel"><div class="s24-panel-head"><strong>آمار پروفایل نوبیتکس</strong></div>
+    <div class="s24-detail-facts">
+      <div class="s24-fact"><span>حجم ماهانه گزارش‌شده (ریال)</span><strong dir="ltr">{{ activity.monthTradesTotal|default_if_none:"—" }}</strong></div>
+      <div class="s24-fact"><span>تعداد معاملات ماهانه</span><strong>{{ activity.monthTradesCount|default_if_none:"—" }}</strong></div>
+      {% if activity.USDT %}<div class="s24-fact"><span>کارمزد بازار تتر</span><strong dir="ltr">M {{ activity.USDT.maker }}% / T {{ activity.USDT.taker }}%</strong></div>{% endif %}
+      {% if activity.RLS %}<div class="s24-fact"><span>کارمزد بازار ریالی</span><strong dir="ltr">M {{ activity.RLS.maker }}% / T {{ activity.RLS.taker }}%</strong></div>{% endif %}
+    </div>
+    <p class="s24-muted">فقط فیلدهای آماری و کارمزد معتبر نمایش داده می‌شوند؛ اطلاعات شخصی پروفایل ذخیره نمی‌شود.</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -4,6 +4,7 @@ from datetime import timedelta
 from django import forms
 from django.utils import timezone
 
+from apps.core.public_scope import real_accounts, spot_markets
 from apps.exchanges.models import ExchangeMarket, UserExchangeAccount
 from apps.signals.models import Signal
 
@@ -21,7 +22,8 @@ class ManualTradeForm(forms.Form):
         required=False,
     )
     side = forms.ChoiceField(
-        label="جهت معامله", choices=[("long", "Long / خرید"), ("short", "Short / فروش")]
+        label="جهت معامله",
+        choices=[("long", "خرید"), ("short", "فروش دارایی موجود (Spot) / Short (Margin)")],
     )
     entry_price = forms.DecimalField(
         label="قیمت ورود", max_digits=32, decimal_places=16, min_value=0.0000000000000001
@@ -42,7 +44,7 @@ class ManualTradeForm(forms.Form):
         label="حد ضرر (SL)", max_digits=32, decimal_places=16, min_value=0.0000000000000001
     )
     capital = forms.IntegerField(
-        label="مبلغ سرمایه (به ارز Quote)",
+        label="ارزش سفارش به ارز Quote (در فروش، مبنای محاسبه حجم)",
         min_value=1,
         widget=forms.NumberInput(attrs={"step": "1", "min": "1", "inputmode": "numeric"}),
     )
@@ -77,12 +79,14 @@ class ManualTradeForm(forms.Form):
             owner=owner, status=Signal.Status.APPROVED
         )
         self.fields["account"].queryset = (
-            UserExchangeAccount.objects.for_user(owner)
+            real_accounts(UserExchangeAccount.objects.for_user(owner))
             .filter(status__in=("connected", "restricted"), permissions__can_read=True)
             .select_related("exchange")
         )
-        self.fields["market"].queryset = ExchangeMarket.objects.filter(
-            exchange_id__in=self.fields["account"].queryset.values("exchange_id"), active=True
+        self.fields["market"].queryset = spot_markets(
+            ExchangeMarket.objects.filter(
+                exchange_id__in=self.fields["account"].queryset.values("exchange_id"), active=True
+            )
         ).select_related("exchange")
         for key, field in self.fields.items():
             if key not in {"client_token", "origin_signal"}:
@@ -118,8 +122,12 @@ class ManualTradeForm(forms.Form):
                 self.add_error("market", "بازار باید متعلق به همان حساب صرافی باشد.")
             if market.market_type == "margin" and not account.permissions.get("can_trade_margin"):
                 self.add_error("market", "مجوز Margin این حساب تأیید نشده است.")
-            if market.market_type == "spot" and data.get("side") != "long":
-                self.add_error("side", "Spot فقط خرید Long را پشتیبانی می‌کند.")
+            if (
+                market.market_type == "spot"
+                and data.get("side") != "long"
+                and account.environment != "live"
+            ):
+                self.add_error("side", "فروش دارایی Spot فقط در حساب واقعی مجاز است.")
         origin = data.get("origin_signal")
         if origin:
             if origin.status != Signal.Status.APPROVED:

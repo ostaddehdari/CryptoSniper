@@ -42,7 +42,7 @@ def test_add_exchange_does_not_white_screen_when_broker_is_down(
     user = django_user_model.objects.create_user(username="s23-broker-down")
     from apps.exchanges.models import Exchange
 
-    exchange = Exchange.objects.get(code="simulator")
+    exchange = Exchange.objects.get(code="bitunix")
     monkeypatch.setattr(
         "apps.exchanges.views.sync_exchange_account.apply_async",
         lambda *args, **kwargs: (_ for _ in ()).throw(OperationalError("broker down")),
@@ -50,10 +50,10 @@ def test_add_exchange_does_not_white_screen_when_broker_is_down(
     client.force_login(user)
     response = client.post(
         reverse("exchange-account-add"),
-        {"exchange": exchange.pk, "label": "Broker safe", "environment": "paper"},
+        {"exchange": exchange.pk, "api_key": "fixture-key", "api_secret": "fixture-secret"},
     )
     assert response.status_code == 302
-    account = UserExchangeAccount.objects.get(owner=user, label="Broker safe")
+    account = UserExchangeAccount.objects.get(owner=user, exchange=exchange)
     assert response["Location"].endswith(f"/exchanges/{account.pk}/")
 
 

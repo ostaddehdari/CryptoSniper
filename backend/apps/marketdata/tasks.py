@@ -124,3 +124,10 @@ def refresh_connected_btc():
     with ThreadPoolExecutor(max_workers=5) as pool:
         refreshed = sum(pool.map(update, markets))
     return {"available": len(markets), "refreshed": refreshed}
+
+
+@shared_task(name="marketdata.refresh_header_markets", acks_late=True, time_limit=35)
+def refresh_public_header():
+    from .header_markets import refresh_header_markets
+
+    return {"refreshed": refresh_header_markets()}

@@ -9,11 +9,12 @@ from apps.marketdata import views as market_views
 from apps.marketdata import watchlists as watchlist_views
 from apps.operations import views as operation_views
 from apps.portfolio import api_stage24 as portfolio_stage24_views
-from apps.portfolio import external_views
+from apps.portfolio import external_views, open_cards
 from apps.portfolio import views as portfolio_views
 from apps.reports import views as report_views
 from apps.signals import views as inbox_views
 from apps.tradeplans import context as trade_context
+from apps.tradeplans import fix_loss as trade_fix_loss
 from apps.tradeplans import views as plan_views
 from apps.trading import risk as paper_risk_views
 from apps.trading import views as paper_views
@@ -39,6 +40,7 @@ def ready(request):
 urlpatterns = [
     path("manifest.webmanifest", views.web_manifest, name="web-manifest"),
     path("app/", views.app_shell, name="app-shell"),
+    path("portfolio/", views.portfolio_redirect, name="portfolio-compat"),
     path("service-worker.js", views.service_worker, name="service-worker"),
     path("reports/", report_views.center, name="reports"),
     path("reports/export.csv", report_views.export_csv, name="report-csv"),
@@ -148,6 +150,7 @@ urlpatterns = [
     path("paper/risk/", paper_risk_views.paper_risk, name="paper-risk"),
     path("api/v1/paper/trades/", paper_views.api_trades, name="api-paper-trades"),
     path("api/v1/trades/", portfolio_stage24_views.api_trades, name="api-stage24-trades"),
+    path("api/v1/dashboard/open-cards/", open_cards.api_open_cards, name="api-open-cards"),
     path(
         "api/v1/trades/archive/",
         portfolio_stage24_views.api_archive_trade,
@@ -194,6 +197,9 @@ urlpatterns = [
     path("api/v1/inbox/<int:pk>/action/", inbox_views.api_action, name="api-inbox-action"),
     path("api/v1/inbox/<int:pk>/archive/", inbox_views.api_archive, name="api-inbox-archive"),
     path("api/v1/manual/context/", trade_context.manual_context, name="manual-context"),
+    path("api/v1/manual/fee/", trade_context.manual_fee, name="manual-fee"),
+    path("api/v1/manual/balance/", trade_context.manual_balance, name="manual-balance"),
+    path("api/v1/manual/fix-loss/", trade_fix_loss.api_fix_loss, name="manual-fix-loss"),
     path("api/v1/manual/plans/", plan_views.api_create, name="api-manual-create"),
     path("api/v1/manual/plans/<int:pk>/", plan_views.api_plan, name="api-manual-detail"),
     path(
@@ -220,6 +226,12 @@ urlpatterns = [
     path("watchlist/", watchlist_views.watchlist_page, name="watchlists"),
     path("watchlist/create/", watchlist_views.create_watchlist, name="watchlist-create"),
     path("watchlist/<int:pk>/add/", watchlist_views.add_watchlist_item, name="watchlist-add"),
+    path("watchlist/<int:pk>/rename/", watchlist_views.rename_watchlist, name="watchlist-rename"),
+    path(
+        "watchlist/<int:pk>/move/<int:item_id>/",
+        watchlist_views.move_watchlist_item,
+        name="watchlist-move",
+    ),
     path(
         "watchlist/<int:pk>/refresh/<int:market_id>/",
         watchlist_views.request_market_refresh,
@@ -237,6 +249,11 @@ urlpatterns = [
         "exchanges/<int:pk>/",
         exchange_views.exchange_account_detail,
         name="exchange-account-detail",
+    ),
+    path(
+        "exchanges/<int:pk>/activity/",
+        exchange_views.exchange_account_activity,
+        name="exchange-account-activity",
     ),
     path(
         "exchanges/<int:pk>/sync/",

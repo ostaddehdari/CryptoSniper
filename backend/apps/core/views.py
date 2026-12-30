@@ -37,6 +37,13 @@ def app_shell(request):
     )
 
 
+@login_required
+@require_GET
+def portfolio_redirect(request):
+    """Compatibility route; portfolio is part of the unified workspace."""
+    return redirect(reverse("app-shell") + "#/overview")
+
+
 @require_GET
 def web_manifest(request):
     response = JsonResponse(
@@ -44,7 +51,7 @@ def web_manifest(request):
             "id": reverse("home"),
             "name": "CryptoSniper",
             "short_name": "CryptoSniper",
-            "description": "فضای مدیریت معاملات Paper و گزارش عملکرد",
+            "description": "فضای مدیریت معاملات Spot و گزارش عملکرد",
             "lang": "fa",
             "dir": "rtl",
             "start_url": reverse("app-shell"),

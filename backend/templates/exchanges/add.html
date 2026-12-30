@@ -1,7 +1,7 @@
 {% extends 'shell.html' %}{% block title %}افزودن صرافی | CryptoSniper{% endblock %}{% block content %}
 <section class="s24-page">
   <div class="s24-section-head">
-    <div><h1>افزودن اتصال صرافی</h1><p>اتصال امن حساب و بررسی مجوزهای واقعی API.</p></div>
+    <div><h1>افزودن اتصال صرافی</h1><p>اتصال حساب اصلی و بررسی مجوزهای واقعی API. نام داخلی و محیط به‌صورت خودکار تعیین می‌شوند.</p></div>
     <a class="s24-button" href="{% url 'exchange-center' %}">بازگشت</a>
   </div>
   <div class="s24-grid s24-newtrade-grid">
@@ -19,10 +19,11 @@
       <div class="s24-panel-head"><strong>راهنمای امنیت</strong><span class="s24-status">NO WITHDRAWAL</span></div>
       <div class="s24-trade-detail">
         <div class="s24-fact"><span>Reading</span><strong>برای دریافت موجودی و بازار فعال باشد</strong></div>
-        <div class="s24-fact"><span>Spot / Margin Trading</span><strong>فقط در صورت نیاز فعال باشد</strong></div>
+        <div class="s24-fact"><span>Spot Trading</span><strong>برای معاملات اسپات واقعی فعال باشد</strong></div>
         <div class="s24-fact"><span>Withdrawal</span><strong style="color:#d54848">حتماً خاموش باشد</strong></div>
-        <div class="s24-fact"><span>IP Restriction</span><strong>ترجیحاً محدود به IP سرور</strong></div>
+        <div class="s24-fact"><span>محدودیت IP</span><strong>ترجیحاً محدود به IP سرور</strong></div>
       </div>
+      <p class="s24-muted">نوبیتکس: READ,TRADE؛ مجوز WITHDRAW و سایر دسترسی‌های غیرضروری غیرفعال. <a href="https://apidocs.nobitex.ir/api_key/api-key-guide" target="_blank" rel="noopener noreferrer">راهنمای رسمی کلید API</a></p>
     </aside>
   </div>
 </section>

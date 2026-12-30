@@ -1,0 +1,7 @@
+# S32-W05 Fix Loss in unified New Trade
+
+Historical source: c58ffcab415dab9f5cb40a5ccde180a2dc1b9700, `backend/apps/tradeplans/fix_loss.py`. Historical gross formula: free balance × risk percentage / (absolute relative SL distance × 100); 1000 USDT, 5% SL distance and 1%/2% risk yields 200/400 USDT notional before fees. The historical result was advisory and excluded fees.
+
+Current unified /app/#/newtrade provides both absolute USDT and percent of available-after-reservations risk input, explicit calculate-and-apply, and user-entered slippage estimate (default zero, not a prediction). Backend uses actual synced taker fee for both sides, conservative exit slippage and venue min/max/tick/lot metadata; it floors integer capital then uses the exact existing Decimal quantity calculation. Stale/missing balance, fee, data and incompatible direction/mode fail closed. Live pending buy reservations and active Paper allocations are conservatively deducted; no account keys or order endpoints are invoked. The user can edit capital manually; an applied suggestion is invalidated when related inputs change and rechecked before creating a draft. Execution gates are unchanged.
+
+One-decimal formatting is limited to displayed USDT values; quantity, inputs, and computed API values remain exact. The estimate is not a guarantee of realized loss or stop execution, and independent order-admission validation remains mandatory.

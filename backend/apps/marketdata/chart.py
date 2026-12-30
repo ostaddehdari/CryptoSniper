@@ -17,6 +17,7 @@ from django.views.decorators.http import require_GET
 
 from apps.accounts.audit import record_audit
 from apps.accounts.security import session_api_required
+from apps.core.public_scope import real_accounts
 from apps.operations.models import ExternalObservation, ExternalTradePolicy
 from apps.signals.models import Signal, SignalOutcome
 from apps.trading.models import PaperExitFill, Trade
@@ -239,7 +240,10 @@ def _trade_overlay(user, trade_id, market_id=None):
 
 def _external_overlay(user, observation_id, market_id=None, market=None):
     observation = (
-        ExternalObservation.objects.filter(account__owner=user, pk=observation_id)
+        real_accounts(
+            ExternalObservation.objects.filter(account__owner=user, pk=observation_id),
+            "account__",
+        )
         .select_related("account__exchange")
         .first()
     )

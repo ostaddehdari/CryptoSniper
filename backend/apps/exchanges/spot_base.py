@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from django.utils import timezone
 
@@ -21,10 +21,18 @@ from .adapters import (
     ExchangeAdapter,
     InvalidProviderResponse,
     Market,
+    NobitexPermissionDenied,
+    NobitexUserInactive,
     Order,
     OrderStatus,
     UnsupportedOperationError,
 )
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # A signed request (especially a Testnet order) must never cross hosts.
+        return None
 
 
 class JsonHttpTransport:
@@ -38,9 +46,20 @@ class JsonHttpTransport:
             payload = body.encode()
         request = Request(url, data=payload, headers=headers or {}, method=method)
         try:
-            with urlopen(request, timeout=timeout) as response:  # noqa: S310
+            with build_opener(_NoRedirect()).open(request, timeout=timeout) as response:  # noqa: S310
                 raw = response.read()
         except HTTPError as error:
+            if error.code == 401 and headers and "Nobitex-Key" in headers:
+                # Decode only documented fixed messages; never surface the raw response.
+                try:
+                    failure = json.loads(error.read(4096))
+                except (ValueError, OSError):
+                    failure = None
+                detail = failure.get("detail") if isinstance(failure, dict) else None
+                if detail == "Permission denied.":
+                    raise NobitexPermissionDenied("nobitex_permission_denied") from None
+                if detail == "User inactive or deleted.":
+                    raise NobitexUserInactive("nobitex_user_inactive") from None
             if error.code in {401, 403}:
                 raise AuthenticationError("صرافی اطلاعات اتصال را نپذیرفت.") from error
             raise InvalidProviderResponse(f"provider_http_{error.code}") from error
@@ -120,6 +139,17 @@ class SpotAdapterBase(ExchangeAdapter):
         super().__init__(credentials, environment)
         self.transport = transport or JsonHttpTransport()
         self.clock = clock or (lambda: int(timezone.now().timestamp() * 1000))
+
+    def _endpoint(self):
+        # An unsupported sandbox must NEVER silently route to production.
+        if self.environment == "sandbox":
+            sandbox = getattr(self, "sandbox_url", None)
+            if not sandbox:
+                raise UnsupportedOperationError("provider_sandbox_unavailable")
+            return sandbox
+        if self.environment not in {"live", "paper"}:
+            raise UnsupportedOperationError("invalid_exchange_environment")
+        return self.base_url
 
     def _credentials(self, *, passphrase=False):
         key = self.credentials.get("api_key", "")

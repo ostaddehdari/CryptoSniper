@@ -1,6 +1,7 @@
 from decimal import Decimal
 from time import perf_counter
 
+from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db import DatabaseError
 from django.http import JsonResponse
@@ -12,12 +13,13 @@ from redis.exceptions import RedisError
 
 from apps.accounts.security import session_api_required
 from apps.alerts.models import Notification, PriceAlert
+from apps.core.public_scope import real_accounts
 from apps.exchanges.models import ExchangeMarket, LiveSpotOrder, UserExchangeAccount
 from apps.marketdata.feeds import get_quote
 from apps.operations.models import ExternalObservation, ExternalTradePolicy
 from apps.signals.models import Signal
 
-from .balances import balances_for
+from .balances import balances_for, capital_by_environment
 from .coverage import coverage_for
 from .external_utils import normalized_external
 from .metrics import summarize, trade_queryset
@@ -26,24 +28,27 @@ from .metrics import summarize, trade_queryset
 def dashboard_context(user, params):
     start = perf_counter()
     all_accounts = list(
-        UserExchangeAccount.objects.filter(owner=user)
+        real_accounts(UserExchangeAccount.objects.filter(owner=user))
         .select_related("exchange", "accountcontrol")
         .order_by("pk")
     )
     selected = str(params.get("account", ""))
-    accounts = all_accounts
+    accounts = [a for a in all_accounts if a.environment != UserExchangeAccount.Environment.SANDBOX]
     if selected:
         account = get_object_or_404(
-            UserExchangeAccount, pk=selected if selected.isdigit() else 0, owner=user
+            real_accounts(UserExchangeAccount.objects.filter(owner=user)),
+            pk=selected if selected.isdigit() else 0,
         )
         accounts = [a for a in all_accounts if a.pk == account.pk]
     summary = summarize(
         user,
         trade_queryset(user)
         .filter(account_id__in=[a.pk for a in accounts])
+        .exclude(mode="paper" if settings.REAL_SPOT_ONLY else "")
         .order_by("-created_at"),
     )
     balances, cache_ok = balances_for(accounts, user.base_currency)
+    capital = capital_by_environment(balances)
     usdt_rows = [
         row
         for card in balances
@@ -52,6 +57,15 @@ def dashboard_context(user, params):
     ]
     usdt_total_known = sum((row["available"] for row in usdt_rows), Decimal("0"))
     usdt_unknown = len(accounts) - len(usdt_rows)
+    live_cards = [card for card in balances if card["account"].environment == "live"]
+    live_usdt_rows = [
+        row
+        for card in live_cards
+        for row in card["rows"]
+        if row["asset"] == "USDT" and row["usdt_free_value"] is not None
+    ]
+    live_usdt_total_known = sum((row["available"] for row in live_usdt_rows), Decimal("0"))
+    live_usdt_unknown = len(live_cards) - len(live_usdt_rows)
     btc_by_exchange = {
         market.exchange_id: market
         for market in ExchangeMarket.objects.filter(
@@ -110,6 +124,9 @@ def dashboard_context(user, params):
         "accounts": all_accounts,
         "account_cards": balances,
         "usdt_total_known": usdt_total_known,
+        "capital_usdt": capital,
+        "live_usdt_total_known": live_usdt_total_known,
+        "live_usdt_unknown": live_usdt_unknown,
         "usdt_unknown": usdt_unknown,
         "btc_quotes": btc_quotes,
         "managed_positions": [
@@ -163,7 +180,7 @@ def dashboard(request):
         "core/dashboard.html",
         {
             "nav": "dashboard",
-            "accounts": UserExchangeAccount.objects.filter(owner=request.user),
+            "accounts": real_accounts(UserExchangeAccount.objects.filter(owner=request.user)),
             "selected_account": request.GET.get("account", ""),
         },
     )
@@ -197,12 +214,29 @@ def api_dashboard(request):
             "pnl": data["buckets"],
             "cache_ok": data["cache_ok"],
             "usdt_total_known": data["usdt_total_known"],
+            "capital_usdt": data["capital_usdt"],
+            "live_usdt_total_known": data["live_usdt_total_known"],
+            "live_usdt_unknown": data["live_usdt_unknown"],
             "usdt_unknown": data["usdt_unknown"],
             "accounts": [
                 {
                     "id": c["account"].pk,
+                    "label": c["account"].label,
+                    "exchange": c["account"].exchange.code,
+                    "environment": c["account"].environment,
+                    "connection_status": c["account"].status,
+                    "can_read": bool(c["account"].permissions.get("can_read")),
+                    "spot_free_usdt": next(
+                        (
+                            row["available"]
+                            for row in c["rows"]
+                            if row["asset"] == "USDT" and row["usdt_free_value"] is not None
+                        ),
+                        None,
+                    ),
                     "base_currency": c["base_currency"],
                     "known_valuation": c["valuation"],
+                    "spot_usdt_valuation": c["spot_usdt_valuation"],
                     "known_available_valuation": c["available_valuation"],
                     "complete": c["complete"],
                     "unvalued_assets": c["unknown"],

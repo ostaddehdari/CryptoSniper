@@ -14,6 +14,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
 from apps.accounts.security import session_api_required
+from apps.core.public_scope import real_accounts
 from apps.exchanges.adapters import AdapterError, get_adapter
 from apps.exchanges.models import UserExchangeAccount
 from apps.exchanges.spot_base import JsonHttpTransport
@@ -141,6 +142,10 @@ def _fetch_header_ticker():
 @never_cache
 @require_GET
 def api_header_ticker(request):
+    if request.GET.get("layout") == "exchanges":
+        from .header_markets import header_snapshot
+
+        return JsonResponse(header_snapshot())
     return JsonResponse({**_header_ticker_value(), "display_only": True})
 
 
@@ -180,7 +185,7 @@ def api_search(request):
         if not account_id.isascii() or not account_id.isdecimal():
             return JsonResponse({"error": "invalid_account"}, status=400)
         account = (
-            UserExchangeAccount.objects.for_user(request.user)
+            real_accounts(UserExchangeAccount.objects.for_user(request.user))
             .select_related("exchange")
             .filter(
                 pk=int(account_id),
@@ -221,7 +226,7 @@ def api_quotes(request):
         return JsonResponse({"error": "invalid_market_ids"}, status=400)
     rows = _state(markets)
     payload = {"markets": rows, "display_only": True, "as_of": timezone.now().isoformat()}
-    if request.GET.get("paper_pnl") == "1":
+    if not settings.REAL_SPOT_ONLY and request.GET.get("paper_pnl") == "1":
         from apps.trading.models import Trade
 
         marks = {row["market_id"]: row["quote"] for row in rows}

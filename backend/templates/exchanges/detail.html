@@ -95,6 +95,7 @@
     </div>
     <p class="s24-muted">Market فقط پس از پذیرش مستقل صرافی فعال می‌شود. قیمت مرجع Market تضمین قیمت اجرا نیست؛ موجودی و عمق بازار درست پیش از ارسال بررسی می‌شوند.</p>
     {% for blocker in live_readiness.blockers %}<div class="s24-empty-inline">{{ blocker.label }}</div>{% endfor %}
+    {% for blocker in live_readiness.market_specific_blockers %}<div class="s24-empty-inline">Market: {{ blocker.label }}</div>{% endfor %}
     {% if live_readiness.limit_ready %}
     <form method="post" action="{% url 'exchange-live-order' account.pk %}" class="s24-trade-form">{% csrf_token %}{{ live_order_form.as_p }}<button class="s24-button primary">ثبت سفارش واقعی با تأیید من</button></form>
     {% else %}<div class="s24-empty-inline">برای Live، مجوز Read+Spot بدون Withdrawal و فعال‌سازی سرور لازم است.</div>{% endif %}

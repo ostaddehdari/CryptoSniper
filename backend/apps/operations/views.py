@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
@@ -15,6 +16,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from apps.accounts.audit import record_audit
 from apps.accounts.security import session_api_required
+from apps.core.public_scope import real_accounts
 from apps.exchanges.models import UserExchangeAccount
 from apps.trading.models import ExecutionOutbox, TradeProtection
 
@@ -45,9 +47,10 @@ def api_host_capabilities(request):
 
 
 def health_context(user):
-    accounts = UserExchangeAccount.objects.filter(owner=user).select_related(
+    accounts = real_accounts(UserExchangeAccount.objects.filter(owner=user)).select_related(
         "exchange", "accountcontrol"
     )
+    account_ids = accounts.values("pk")
     cutoff = timezone.now() - timedelta(seconds=95)
     workers = [
         {
@@ -58,8 +61,6 @@ def health_context(user):
         }
         for h in WorkerHeartbeat.objects.all()
     ]
-    from django.conf import settings
-
     present = {row["queue"] for row in workers}
     workers += [
         {"queue": q, "fresh": False, "seen_at": None, "lag_seconds": None}
@@ -67,13 +68,15 @@ def health_context(user):
         if q not in present
     ]
     oldest = (
-        ExecutionOutbox.objects.filter(order__trade__owner=user)
+        ExecutionOutbox.objects.filter(order__trade__owner=user, order__account_id__in=account_ids)
         .exclude(state="done")
         .order_by("created_at")
         .first()
     )
     protections = TradeProtection.objects.filter(
-        trade__owner=user, trade__state__in=["open", "partially_filled"]
+        trade__owner=user,
+        trade__account_id__in=account_ids,
+        trade__state__in=["open", "partially_filled"],
     )
     feed_lags = [
         (timezone.now() - p.last_tick_at).total_seconds() for p in protections if p.last_tick_at
@@ -94,13 +97,13 @@ def health_context(user):
         if oldest
         else 0,
         "feed_lag_seconds": int(max(feed_lags)) if feed_lags else None,
-        "issues": RecoveryIssue.objects.filter(account__owner=user, resolved=False).select_related(
-            "account"
-        ),
+        "issues": RecoveryIssue.objects.filter(
+            account_id__in=account_ids, resolved=False
+        ).select_related("account"),
         "dead_letters": ExecutionOutbox.objects.filter(
-            order__trade__owner=user, dead_letter=True
+            order__trade__owner=user, order__account_id__in=account_ids, dead_letter=True
         ).exclude(state="done"),
-        "external": ExternalObservation.objects.filter(account__owner=user)[:50],
+        "external": ExternalObservation.objects.filter(account_id__in=account_ids)[:50],
         "service_snapshot": service_snapshot,
     }
 
@@ -144,7 +147,9 @@ def set_paused(user, account_id, *, paused, version):
 @login_required
 @require_POST
 def control(request, pk):
-    get_object_or_404(UserExchangeAccount, owner=request.user, pk=pk)
+    get_object_or_404(
+        real_accounts(UserExchangeAccount.objects.filter(owner=request.user)), pk=pk
+    )
     try:
         action = request.POST.get("action")
         if action == "reconcile":

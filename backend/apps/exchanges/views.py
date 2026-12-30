@@ -518,8 +518,20 @@ def _live_readiness(account):
         block("account_paused", "ورود سفارش جدید برای این حساب متوقف شده است.")
     if not provider_accepted:
         block("provider_unaccepted", "پذیرش مستقل موتور Live این صرافی کامل نیست.")
+    if acceptance and not acceptance["recoverable_after_unknown_submit"]:
+        block(
+            "provider_recovery_unverified",
+            "نیازمند توسعه: بازیابی سفارش با نتیجه نامعلوم برای این صرافی تأیید نشده است.",
+        )
 
     market_blockers = list(blockers)
+    if not market["implemented"]:
+        market_blockers.append(
+            {
+                "code": "market_not_implemented",
+                "label": "نیازمند توسعه: اجرای Market این صرافی هنوز کامل نشده است.",
+            }
+        )
     if not market["accepted"]:
         market_blockers.append(
             {
@@ -541,6 +553,7 @@ def _live_readiness(account):
         "market_ready": not market_blockers,
         "blockers": blockers,
         "market_blockers": market_blockers,
+        "market_specific_blockers": market_blockers[len(blockers) :],
         "market_supported": not market_blockers,
         "market_implementation": market,
         "market_test_mode": MARKET_TEST_MODES.get(provider, "simulator"),

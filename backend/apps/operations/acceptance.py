@@ -30,12 +30,18 @@ REQUIRED_MAINNET_SPOT_EVIDENCE = frozenset(
 )
 
 
-def _complete(evidence, required):
-    return (
-        isinstance(evidence, dict)
-        and required <= evidence.keys()
-        and all(isinstance(evidence[key], str) and evidence[key].strip() for key in required)
+def _missing(evidence, required):
+    if not isinstance(evidence, dict):
+        return sorted(required)
+    return sorted(
+        key
+        for key in required
+        if not isinstance(evidence.get(key), str) or not evidence[key].strip()
     )
+
+
+def _complete(evidence, required):
+    return not _missing(evidence, required)
 
 
 def spot_provider_acceptance(code):
@@ -56,14 +62,8 @@ def spot_provider_acceptance(code):
         "sandbox_available": contract.sandbox_available,
         "evidence_complete": evidence_complete,
         "mainnet_evidence_complete": mainnet_complete,
-        "mainnet_missing_evidence": sorted(
-            REQUIRED_MAINNET_SPOT_EVIDENCE - evidence.keys()
-            if isinstance(evidence, dict)
-            else REQUIRED_MAINNET_SPOT_EVIDENCE
-        ),
-        "missing_evidence": sorted(REQUIRED_SPOT_EVIDENCE - evidence.keys())
-        if isinstance(evidence, dict)
-        else sorted(REQUIRED_SPOT_EVIDENCE),
+        "mainnet_missing_evidence": _missing(evidence, REQUIRED_MAINNET_SPOT_EVIDENCE),
+        "missing_evidence": _missing(evidence, REQUIRED_SPOT_EVIDENCE),
     }
 
 
@@ -87,11 +87,7 @@ def market_provider_acceptance(code):
             and code in SPOT_PROVIDER_CONTRACTS
             and spot_provider_acceptance(code)["status"] == "accepted"
         ),
-        "missing_evidence": sorted(
-            REQUIRED_MARKET_EVIDENCE - evidence.keys()
-            if isinstance(evidence, dict)
-            else REQUIRED_MARKET_EVIDENCE
-        ),
+        "missing_evidence": _missing(evidence, REQUIRED_MARKET_EVIDENCE),
     }
 
 
@@ -106,12 +102,17 @@ def base_product_acceptance():
         "source_revision": settings.SOURCE_REVISION,
         "environment": settings.DEPLOYMENT_ENVIRONMENT,
         "status": "base_product_ready_for_operator_acceptance",
-        "paper_only": not live_ready,
+        "real_spot_only": settings.REAL_SPOT_ONLY,
+        "paper_only": not settings.REAL_SPOT_ONLY and not live_ready,
         "real_order_writes": bool(live_ready),
         "live_spot_providers": providers,
         "accepted_inputs": ["manual", "smart_paste", "telegram_feature_gated"],
-        "accepted_markets": ["spot_long", "margin_long", "margin_short"],
-        "accepted_pipeline": [
+        "accepted_markets": ["spot"]
+        if settings.REAL_SPOT_ONLY
+        else ["spot_long", "margin_long", "margin_short"],
+        "accepted_pipeline": ["preview", "risk", "alerts", "reports", "recovery"]
+        if settings.REAL_SPOT_ONLY
+        else [
             "preview",
             "risk",
             "paper_execution",

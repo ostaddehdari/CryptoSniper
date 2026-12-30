@@ -14,6 +14,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
 from apps.accounts.security import session_api_required
+from apps.core.public_scope import real_accounts
 from apps.exchanges.adapters import AdapterError, get_adapter
 from apps.exchanges.models import UserExchangeAccount
 from apps.exchanges.spot_base import JsonHttpTransport
@@ -184,7 +185,7 @@ def api_search(request):
         if not account_id.isascii() or not account_id.isdecimal():
             return JsonResponse({"error": "invalid_account"}, status=400)
         account = (
-            UserExchangeAccount.objects.for_user(request.user)
+            real_accounts(UserExchangeAccount.objects.for_user(request.user))
             .select_related("exchange")
             .filter(
                 pk=int(account_id),

@@ -33,6 +33,10 @@ def test_read_only_account_does_not_imply_trade_scope(client, django_user_model,
     assert live["limit_ready"] is False and live["market_ready"] is False
     assert "spot_scope_unverified" in {item["code"] for item in live["blockers"]}
     assert "server_disabled" in {item["code"] for item in live["blockers"]}
+    assert "provider_recovery_unverified" in {item["code"] for item in live["blockers"]}
+    market_codes = {item["code"] for item in live["market_specific_blockers"]}
+    assert "market_unaccepted" in market_codes
+    assert ("market_not_implemented" in market_codes) == (provider == "bitunix")
     if provider == "nobitex":
         assert "nobitex_key_management_token_only" in {item["code"] for item in live["blockers"]}
         detail = client.get(reverse("exchange-account-detail", args=[account.pk]))
@@ -54,3 +58,13 @@ def test_read_only_account_does_not_imply_trade_scope(client, django_user_model,
     assert live["read_authenticated"] is False
     assert live["spot_scope_verified"] is False
     assert live["limit_ready"] is False and live["market_ready"] is False
+
+
+def test_missing_evidence_rejects_blank_and_non_string_items():
+    from apps.operations.acceptance import _complete, _missing
+
+    required = {"permission_scope", "operator_review"}
+    evidence = {"permission_scope": " ", "operator_review": 42}
+    assert _missing(evidence, required) == ["operator_review", "permission_scope"]
+    assert not _complete(evidence, required)
+    assert _complete({"permission_scope": "ref-a", "operator_review": "ref-b"}, required)

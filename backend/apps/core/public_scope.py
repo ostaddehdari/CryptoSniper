@@ -32,7 +32,7 @@ class RealSpotPublicMiddleware:
         name = request.resolver_match.url_name or ""
         if name.startswith("api-paper"):
             return JsonResponse({"error": "route_unavailable"}, status=404)
-        if name.startswith("paper-"):
+        if name.startswith("paper-") or name == "operations-resolve-dead-letter":
             raise Http404
         if name == "api-market-chart" and request.GET.get("trade"):
             return JsonResponse({"error": "route_unavailable"}, status=404)

@@ -4,9 +4,22 @@ from django.conf import settings
 
 
 def engine_readiness():
+    real_spot_only = settings.REAL_SPOT_ONLY
+    writes_enabled = bool(settings.LIVE_TRADING_ENABLED)
+    if real_spot_only:
+        from apps.exchanges.adapters import SPOT_PROVIDER_CONTRACTS
+
+        from .acceptance import spot_provider_acceptance
+
+        writes_enabled = writes_enabled and any(
+            spot_provider_acceptance(code)["status"] == "accepted"
+            for code in SPOT_PROVIDER_CONTRACTS
+        )
     return {
-        "release_mode": "paper_default_live_spot_feature_gated",
-        "real_order_writes": bool(settings.LIVE_TRADING_ENABLED),
+        "release_mode": "real_spot_only_feature_gated"
+        if real_spot_only
+        else "paper_default_live_spot_feature_gated",
+        "real_order_writes": writes_enabled,
         "inputs": {
             "manual": "implemented_and_simulator_tested",
             "smart_paste": "implemented_and_simulator_tested",

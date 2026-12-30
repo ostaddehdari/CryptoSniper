@@ -147,9 +147,7 @@ def set_paused(user, account_id, *, paused, version):
 @login_required
 @require_POST
 def control(request, pk):
-    get_object_or_404(
-        real_accounts(UserExchangeAccount.objects.filter(owner=request.user)), pk=pk
-    )
+    get_object_or_404(real_accounts(UserExchangeAccount.objects.filter(owner=request.user)), pk=pk)
     try:
         action = request.POST.get("action")
         if action == "reconcile":
